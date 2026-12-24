@@ -1,9 +1,17 @@
 .hr-sidebar .hr-sidebar-toggle{width:100%;border:0;background:transparent;font-family:inherit;text-align:left}
-.hr-sidebar .hr-sidebar-toggle:hover{color:var(--green);background:#f5f7f8}
-.hr-sidebar .hr-sidebar-toggle.active{background:#eaf0f4}
+.hr-sidebar .hr-sidebar-toggle:hover{color:var(--green);background:linear-gradient(100deg,#edf6ff,#f8fbff)}
+.hr-sidebar .hr-sidebar-toggle.active{color:#075ca6;background:linear-gradient(100deg,#dceeff,#f1f7fd);box-shadow:inset 3px 0 #075ca6,0 6px 16px #075ca617}
+.hr-sidebar .hr-sidebar-toggle.active svg{color:#075ca6}
+.hr-sidebar-children .nav-link{margin:2px 0;border:1px solid transparent}
+.hr-sidebar-children .nav-link.active{color:#075ca6;background:linear-gradient(100deg,#edf6ff,#f8fbff);border-color:#d6e7f6;box-shadow:inset 3px 0 #ff8b26}
 .hr-sidebar-children{display:grid;gap:4px;margin-left:10px;padding-left:6px;border-left:1px solid var(--line)}
 .hr-sidebar-children[hidden]{display:none}
 .hr-sidebar .nav-link:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.hr-page .page-heading{position:relative;margin-bottom:22px;padding:18px 20px;overflow:hidden;background:linear-gradient(135deg,#eef7ff 0%,#ffffff 68%,#fff5e9 100%);border:1px solid #dceaf7;border-radius:16px;box-shadow:0 10px 28px #164d7810}
+.hr-page .page-heading::after{position:absolute;right:-32px;top:-42px;width:150px;height:150px;background:radial-gradient(circle,#0b78c826 0 22%,transparent 23%),radial-gradient(circle,#ff8b261c 0 38%,transparent 39%);content:"";pointer-events:none}
+.hr-page .page-heading .eyebrow{color:#e36f12;position:relative;z-index:1}
+.hr-page .page-heading h1,.hr-page .page-heading p{position:relative;z-index:1}
+.hr-placeholder-card{background:linear-gradient(145deg,#ffffff,#f8fbff);border-color:#dde9f3}
 .hr-placeholder-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .hr-placeholder-card{min-width:0;padding:18px}
 .hr-placeholder-card .panel-heading h2{margin:0}
@@ -18,3 +26,32 @@
 .hr-existing-link{display:grid;align-content:start;gap:7px;flex:1 1 230px;max-width:360px}
 .hr-existing-link .button{justify-self:start}
 .hr-existing-link small{font-size:10px;line-height:1.6;color:var(--muted)}
+
+/* Compact HR & Payroll presentation across all HR pages. */
+.hr-page { max-width: 1180px; }
+.hr-page .page-heading { margin-bottom: 14px; padding: 14px 16px; border-radius: 14px; }
+.hr-page .page-heading .eyebrow { font-size: 9px; letter-spacing: 1.5px; }
+.hr-page .page-heading h1 { margin: 7px 0 5px; font-size: 34px; line-height: 1.08; letter-spacing: -.045em; }
+.hr-page .page-heading p { margin: 0; font-size: 12px; line-height: 1.5; }
+.hr-page .page-heading::after { width: 110px; height: 110px; right: -25px; top: -34px; }
+.hr-placeholder-grid { gap: 10px; }
+.hr-placeholder-card { padding: 14px; border-radius: 13px; }
+.hr-placeholder-card .panel-heading { margin-bottom: 8px; }
+.hr-placeholder-card .panel-heading h2 { font-size: 16px; }
+.hr-placeholder-card .empty-state { min-height: 105px; padding: 12px 6px; gap: 5px; }
+.hr-placeholder-card .empty-state svg { width: 21px; height: 21px; }
+.hr-placeholder-card .empty-state b { font-size: 11px; }
+.hr-placeholder-card .empty-state span { max-width: 320px; font-size: 10px; line-height: 1.45; }
+.hr-existing-links { gap: 7px; margin-top: 13px; }
+.hr-existing-link { gap: 5px; }
+@media (max-width: 720px) {
+  .hr-page .page-heading { padding: 12px 14px; }
+  .hr-page .page-heading h1 { font-size: 27px; }
+  .hr-page .page-heading p { font-size: 11px; }
+}
+.company-details-page{max-width:920px;margin:0 auto}.company-details-page .page-heading{margin-bottom:22px}.company-details-form{width:100%;max-width:820px;margin:0 auto;padding:34px 38px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 24px;border:1px solid #dfe7ed;border-radius:18px;box-shadow:0 14px 35px #17334d0b}.company-details-logo{grid-column:1/-1;justify-self:center;position:relative;width:148px;height:148px;display:grid;place-items:center;border:1px solid #dfe7ed;border-radius:50%;background:#fff;box-shadow:0 8px 22px #17334d12;overflow:visible}.company-details-logo .company-logo{width:122px;height:auto;object-fit:contain}.company-details-edit{position:absolute;right:2px;bottom:2px;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#20d9bd;color:#fff;font-size:20px;border:4px solid #fff;box-shadow:0 4px 10px #17334d26}.company-details-form .field-label{gap:8px;font-size:12px;font-weight:800;color:#334656}.company-details-form .field-label:nth-of-type(4),.company-details-form .field-label:nth-of-type(5){grid-column:span 1}.company-details-form input,.company-details-form select,.company-details-form textarea{width:100%;min-height:48px;padding:12px 14px;font-size:14px;border:1px solid #d6e0e7;border-radius:10px;background:#fff;color:var(--ink);box-sizing:border-box}.company-details-form textarea{min-height:104px;resize:vertical;line-height:1.5}.company-details-form input:focus,.company-details-form select:focus,.company-details-form textarea:focus{border-color:#075ca6;box-shadow:0 0 0 3px #075ca61a;outline:0}.company-details-form .info-note{grid-column:1/-1;margin:0}.company-details-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:12px;padding-top:8px;border-top:1px solid #e7edf1}.company-details-actions .button{min-width:124px;justify-content:center;min-height:44px}
+@media(max-width:680px){.company-details-page{max-width:none}.company-details-form{grid-template-columns:1fr;padding:24px 18px;gap:17px}.company-details-logo{width:128px;height:128px}.company-details-logo .company-logo{width:108px}.company-details-form .field-label,.company-details-form .info-note,.company-details-actions{grid-column:1}.company-details-actions{display:grid;grid-template-columns:1fr 1fr}.company-details-actions .button{width:100%;min-width:0}}
+.company-details-logo-image{width:122px;height:122px;object-fit:contain;border-radius:50%}.company-details-edit{cursor:pointer}.company-details-edit input{display:none}@media(max-width:680px){.company-details-logo-image{width:108px;height:108px}}
+.company-details-logo{border:2px solid #000}
+.permissions-page{max-width:900px;margin:0 auto}.permission-groups{display:grid;gap:12px;max-width:760px}.permission-group{padding:0;overflow:hidden;border-radius:14px}.permission-group-toggle{width:100%;display:flex;align-items:center;gap:16px;padding:21px 22px;border:0;background:#fff;color:var(--ink);text-align:left;cursor:pointer}.permission-group-toggle:hover{background:#f8fbfd}.permission-group-icon{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;background:#eef3f7;color:#607583;flex:none}.permission-group-toggle>span:nth-child(2){display:grid;gap:5px;flex:1}.permission-group-toggle b{font-size:17px}.permission-group-toggle small{font-size:11px;color:var(--muted);line-height:1.5}.permission-chevron{color:#71818c;transition:transform .2s}.permission-group.is-open .permission-chevron{transform:rotate(90deg)}.permission-details{padding:0 22px 22px 82px;border-top:1px solid var(--line)}.permission-list{display:grid;gap:10px;padding:18px 0}.permission-list label{display:flex;align-items:center;gap:10px;font-size:12px;color:#485963;cursor:pointer}.permission-list input{accent-color:#075ca6;width:16px;height:16px}.permission-list label span{display:flex;align-items:center;gap:7px}.permission-list label svg{color:#075ca6}.permission-links{display:flex;gap:9px;flex-wrap:wrap}
+.salary-page{max-width:1200px;margin:0 auto}.salary-table-card{padding:22px}.salary-table-card table{min-width:900px}.salary-table-card td small{display:block;color:var(--muted);font-size:10px;margin-top:4px}.salary-table-card td:last-child{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.salary-history-label{display:flex!important;align-items:center;gap:4px;color:var(--muted)!important}.salary-editor-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:20px;background:#102c3d66}.salary-editor{width:min(760px,100%);max-height:calc(100vh - 40px);overflow:auto;padding:24px}.salary-editor .field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.salary-calculation{display:grid;grid-template-columns:1fr auto;gap:8px 20px;margin-top:18px;padding:15px;border-radius:10px;background:#f1f6fa;color:var(--muted);font-size:12px}.salary-calculation b{color:var(--ink);font-size:14px}.salary-editor .company-details-actions{margin-top:18px}.salary-editor .panel-heading{margin-bottom:18px}@media(max-width:680px){.salary-editor .field-grid{grid-template-columns:1fr}.salary-editor{padding:18px}.salary-table-card{padding:16px}}

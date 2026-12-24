@@ -22,7 +22,6 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 const phoneKey = value => { const digits = String(value || '').replace(/\D/g, ''); return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits; };
 router.use(authenticate, allowRoles('admin'));
 router.get('/template', asyncHandler(async (req, res) => {
-  if (req.query.format === 'csv') return res.type('text/csv').attachment('customer-import-template.csv').send('\uFEFF' + columns.join(',') + '\r\n');
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Customers', { views: [{ state: 'frozen', ySplit: 1 }] });
   sheet.columns = columns.map(key => ({ header: key, key, width: key === 'address' ? 48 : key === 'name' ? 30 : 20 }));

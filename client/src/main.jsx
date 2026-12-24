@@ -8,6 +8,7 @@ import './styles.css';
 import './responsive.css';
 import './mobile-portals.css';
 import './ui-capitalization.css';
+import './readability.css';
 
 async function startApp() {
   // Vite modules must come from the dev server, not a previous PWA cache.

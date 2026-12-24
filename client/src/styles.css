@@ -247,6 +247,141 @@ h1, h2, h3 { letter-spacing: -.035em; }
 .admin-footer > span:last-child { display: flex; align-items: center; gap: 6px; }
 .admin-footer i { width: 5px; height: 5px; background: #638cae; border-radius: 50%; }
 .footer-sep { padding: 0 4px; }
+
+/* 2026 visual refresh */
+:root {
+  --green: #0b6fbd;
+  --green-dark: #073765;
+  --green-light: #eaf5ff;
+  --ink: #0c2038;
+  --muted: #6c7f93;
+  --line: #e3eaf2;
+  --canvas: #f5f8fc;
+  --orange: #ff8b26;
+  --orange-soft: #fff2e5;
+}
+body { background: radial-gradient(circle at 90% -10%, #eaf5ff 0, transparent 32%), var(--canvas); }
+.button { min-height: 46px; padding: 0 18px; border-radius: 12px; font-size: 12px; letter-spacing: .01em; }
+.button-primary { background: linear-gradient(135deg, #1085d3, #07579b); box-shadow: 0 10px 22px #0b6fbd24; }
+.button-primary:hover:not(:disabled) { background: linear-gradient(135deg, #1794e6, #074a86); box-shadow: 0 13px 28px #0b6fbd32; }
+.button-outline { border-color: #d9e5ef; box-shadow: 0 4px 12px #16334d08; }
+.field-label { color: #29435e; font-size: 11px; letter-spacing: .01em; }
+.field-label input, .field-label select, .field-label textarea { min-height: 47px; padding: 12px 14px; border-color: #d8e3ee; border-radius: 11px; background: #fbfdff; }
+.field-label input:focus, .field-label select:focus, .field-label textarea:focus { border-color: #0b78c8; box-shadow: 0 0 0 4px #0b78c817; background: #fff; }
+
+/* Login: confident, editorial first impression */
+.login-page { min-height: 100dvh; height: 100dvh; grid-template-columns: minmax(450px, 1.08fr) minmax(470px, .92fr); background: #fff; overflow: hidden; }
+.login-visual { position: relative; overflow: hidden; padding: 42px clamp(34px, 7vw, 112px) 38px; background: radial-gradient(circle at 78% 12%, #1679c7 0, transparent 34%), radial-gradient(circle at 18% 90%, #0e5d9f 0, transparent 32%), linear-gradient(145deg, #062e55 0%, #0a426f 48%, #061e3b 100%); }
+.login-visual::after { position: absolute; right: -130px; bottom: -170px; width: 470px; height: 470px; border: 1px solid #ffffff1c; border-radius: 50%; box-shadow: 0 0 0 32px #ffffff08, 0 0 0 64px #ffffff05; content: ""; }
+.visual-copy { position: relative; z-index: 1; max-width: 540px; }
+.visual-copy .eyebrow { color: #ffad5d; letter-spacing: 1.8px; }
+.visual-copy h1 { max-width: 500px; margin: 20px 0 18px; font-size: clamp(46px, 5vw, 72px); line-height: .98; letter-spacing: -4px; }
+.visual-copy > p { max-width: 410px; color: #d9e8f5; font-size: 15px; line-height: 1.75; }
+.login-side { position: relative; min-height: 0; padding: 32px 42px; background: linear-gradient(145deg, #f8fbff 0%, #eef6ff 100%); overflow: hidden; }
+.login-side::before { position: absolute; right: -110px; bottom: 6%; width: 380px; height: 380px; background: url('/service-report-distributors.png') center/contain no-repeat; opacity: .055; filter: blur(1px) grayscale(1); content: ""; pointer-events: none; }
+.login-card { position: relative; width: min(100%, 410px); }
+.login-card-sales, .login-card-engineer { width: min(100%, 500px); padding: 27px 32px 23px; border: 1px solid #cfe0f0; border-radius: 26px; background: linear-gradient(145deg, #f5f9ff 0%, #eaf3ff 100%); box-shadow: 0 18px 45px #0b3a6517, 0 3px 0 #ffffff inset; }
+.login-card-sales::before, .login-card-engineer::before { position: absolute; top: 0; right: 0; left: 0; height: 5px; border-radius: 26px 26px 0 0; background: linear-gradient(90deg, #ff8b26, #0b78c8 48%, #0b5b9e); content: ""; }
+.login-card-sales .login-card-topline, .login-card-engineer .login-card-topline { padding-bottom: 20px; border-bottom: 1px solid #edf2f6; }
+.login-card-sales h2, .login-card-engineer h2 { margin-top: 19px; }
+.login-card-sales .login-role-switch, .login-card-engineer .login-role-switch { margin-top: 18px; background: #dcecff; box-shadow: inset 0 1px 3px #193b5510; }
+.login-card-sales .form-stack, .login-card-engineer .form-stack { padding-top: 4px; }
+.login-card-sales .secure-note, .login-card-engineer .secure-note { margin: 16px -10px 0; padding-top: 13px; border-top: 1px solid #d7e5f3; }
+@media (max-height: 760px) and (min-width: 721px) { .login-side { padding: 18px 34px; } .login-card-sales, .login-card-engineer { padding: 21px 28px 18px; } .login-card-sales h2, .login-card-engineer h2 { margin-top: 12px; font-size: 31px; } .login-card-sales .login-role-switch, .login-card-engineer .login-role-switch { margin: 13px 0 17px; } .login-card-sales .form-stack, .login-card-engineer .form-stack { gap: 11px; } .login-card-sales .secure-note, .login-card-engineer .secure-note { margin-top: 11px; padding-top: 9px; } }
+@media (max-width: 720px) { .login-page { height: auto; min-height: 100dvh; overflow: visible; } .login-side { min-height: 100dvh; padding: 28px 20px 64px; overflow: visible; } }
+.login-card h2 { margin-top: 13px; font-size: 36px; letter-spacing: -1.8px; color: #092c52; }
+.login-card > .muted { font-size: 13px; color: #71869c; }
+.portal-login-links { gap: 24px; }
+.portal-login-links a { color: #0869b2; font-size: 12px; font-weight: 800; }
+.portal-login-links a:hover { color: var(--orange); }
+.login-role-switch { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 23px 0 25px; padding: 5px; border: 1px solid #e2eaf2; border-radius: 13px; background: #f1f6fa; }
+.login-role-switch button { display: flex; justify-content: center; gap: 7px; padding: 12px 8px; color: #6f8396; background: transparent; border: 0; border-radius: 9px; font-size: 12px; font-weight: 800; transition: .2s ease; }
+.login-role-switch button span { opacity: .45; }
+.login-role-switch button.active { color: #fff; background: linear-gradient(135deg,#1283d0,#075a9e); box-shadow: 0 7px 16px #0b6fbd2b; transform: translateY(-1px); }
+.login-role-switch button.active span { opacity: 1; }
+.login-card-sales, .login-card-engineer { animation: login-card-flip .35s ease both; }
+@keyframes login-card-flip { from { opacity: .2; transform: perspective(800px) rotateY(-7deg) translateX(12px); } to { opacity: 1; transform: none; } }
+.secure-note { margin-top: 22px; color: #8c9cad; }
+.login-footer { right: 42px; bottom: 16px; left: 42px; justify-content: center; padding-top: 14px; color: #8da2b7; border-top: 1px solid #dce8f2; font-size: 10px; }
+.login-footer a { display: none; }
+@media (max-width: 720px) { .login-footer { right: 20px; bottom: 18px; left: 20px; } }
+
+/* Workspace chrome */
+.admin-layout { background: #f5f8fc; }
+.sidebar { width: 252px; padding: 24px 15px 14px; background: #082d52; border-right: 0; box-shadow: 14px 0 35px #092b4d12; }
+.sidebar-brand { padding: 0 9px 24px; }
+.sidebar-brand .brand-logo img { filter: brightness(0) invert(1); }
+.workspace-select { margin-bottom: 24px; color: #fff; background: #ffffff12; border-color: #ffffff1c; }
+.workspace-select b { color: #fff; }
+.workspace-select small, .workspace-select > svg { color: #a9c2d8; }
+.workspace-avatar { background: var(--orange); }
+.nav-group { gap: 5px; }
+.nav-label { color: #82a1bd; }
+.nav-link { color: #b7c9da; min-height: 40px; border-radius: 10px; }
+.nav-link:hover { color: #fff; background: #ffffff12; }
+.nav-link.active { color: #fff; background: linear-gradient(90deg, #1479c7, #0d5e9c); box-shadow: 0 8px 18px #031d35; }
+.help-card { color: #dceaf6; background: #ffffff0d; border-color: #ffffff17; }
+.help-card small { color: #9fb9cf; }
+.help-card a { color: #ffb15d; }
+.profile-button { color: #fff; border-top-color: #ffffff1c; }
+.profile-button small { color: #9fb9cf; }
+.profile-avatar { color: #0a3a65; background: #d9edff; }
+.admin-main { width: calc(100% - 252px); margin-left: 252px; }
+.topbar { height: 68px; flex-basis: 68px; padding: 0 34px; background: #ffffffd9; backdrop-filter: blur(16px); border-bottom-color: #e3ebf3; }
+.admin-content { padding: 30px 34px 34px; }
+.management-page-heading h1 { font-size: 32px; color: #092c52; }
+.management-page-heading p { font-size: 12px; color: #71869c; }
+.management-module-card, .metric-card, .panel { border-color: #e2eaf2; border-radius: 16px; box-shadow: 0 10px 30px #173c5b08; }
+.management-module-card:hover { transform: translateY(-3px); box-shadow: 0 16px 32px #173c5b14; border-color: #b9d7ed; }
+
+/* Role login cards */
+.field-login{position:relative;overflow:hidden;background:radial-gradient(circle at 15% 15%,#197bc722,transparent 28%),linear-gradient(135deg,#062d53,#0b5e99 52%,#f4f8fc 52%)}
+.field-login::before,.staff-shell-login::before{position:absolute;inset:0;background:linear-gradient(90deg,#062d53cc,transparent 58%),url('/service-report-distributors.png') right center/42% auto no-repeat;opacity:.16;filter:blur(1px);content:"";pointer-events:none}
+.field-login-glow{position:absolute;width:440px;height:440px;right:-120px;top:-160px;border:1px solid #ffffff29;border-radius:50%;box-shadow:0 0 0 28px #ffffff0d,0 0 0 58px #ffffff08}
+.field-login-brand,.field-login-card{position:relative;z-index:1}.field-login-brand{color:#fff}.field-login-brand small{color:#a9c9e4}
+.field-login-card{padding:34px;max-width:490px;border:1px solid #ffffffb8;border-radius:24px;background:#ffffffed;box-shadow:0 28px 70px #062d5340;backdrop-filter:blur(18px);animation:login-card-in .55s ease both}
+.field-login-card h1,.staff-login-title{margin:13px 0 8px;color:#092f56;font:800 34px/1.1 Manrope,sans-serif;letter-spacing:-1.4px}.field-login-card>p,.staff-login-copy{color:#6d8195;font-size:13px;line-height:1.6}
+.login-card-topline{display:flex;align-items:center;justify-content:space-between;gap:12px}.login-status{display:inline-flex;align-items:center;gap:6px;color:#7d93a7;font-size:10px;font-weight:700}.login-status i{width:7px;height:7px;background:#36b477;border-radius:50%;box-shadow:0 0 0 4px #36b4771c}
+.field-login-switch{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:23px 0 25px;padding:5px;border:1px solid #e2eaf2;border-radius:13px;background:#f1f6fa}.field-login-switch a{display:flex;justify-content:center;gap:7px;padding:12px 8px;color:#6f8396;border-radius:9px;font-size:12px;font-weight:800;transition:.2s ease}.field-login-switch a span{opacity:.45}.field-login-switch a.active{color:#fff;background:linear-gradient(135deg,#1283d0,#075a9e);box-shadow:0 7px 16px #0b6fbd2b;transform:translateY(-1px)}.field-login-switch a.active span{opacity:1}
+.field-login-card .field-label input,.staff-shell-login .field-label input{background:#fafdff}.field-login-card .button-arrow{margin-left:4px;font-size:20px;line-height:1}.field-login-links{align-items:center}.field-login-links span{color:#9aaaba;font-size:10px}
+.staff-shell-login{position:relative;overflow:hidden;background:linear-gradient(135deg,#062d53 0%,#0b5e99 52%,#f4f8fc 52%)}.staff-shell-login .staff-header,.staff-shell-login .staff-main{position:relative;z-index:1}.staff-shell-login .staff-header{background:#ffffff12;border-bottom-color:#ffffff1f;backdrop-filter:blur(12px)}.staff-shell-login .staff-brand{filter:brightness(0) invert(1)}.staff-shell-login .staff-main{padding-top:34px}.staff-shell-login .engineer-ticket-card{padding:34px;border:1px solid #ffffffb8;border-radius:24px;background:#ffffffed;box-shadow:0 28px 70px #062d5340;backdrop-filter:blur(18px);animation:login-card-in .55s ease both}.staff-shell-login .field-login-switch{margin-top:23px}.staff-shell-login .engineer-ticket-card .button{margin-top:3px}@keyframes login-card-in{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:none}}
+@media(max-width:720px){.field-login{background:linear-gradient(155deg,#062d53 0 31%,#f4f8fc 31%)}.field-login::before,.staff-shell-login::before{background:linear-gradient(180deg,#062d53aa,transparent 38%),url('/service-report-distributors.png') center 8%/72% auto no-repeat;opacity:.12}.field-login-card,.staff-shell-login .engineer-ticket-card{padding:24px;border-radius:20px}.field-login-card h1,.staff-login-title{font-size:30px}}
+
+/* Restore original team login presentation */
+.login-page { height: auto; min-height: 100vh; grid-template-columns: minmax(360px, 1fr) minmax(420px, .9fr); overflow: visible; background: #fff; }
+.login-visual { padding: 34px clamp(28px, 6vw, 90px) 30px; background: radial-gradient(ellipse at 88% 18%, #1067ad 0, transparent 45%), linear-gradient(145deg, #093761, #082546); }
+.login-side { position: relative; min-height: 100vh; padding: 68px 35px; background: #fff; overflow: visible; }
+.login-side::before { display: none; }
+.login-card { width: min(100%, 370px); padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.login-card h2 { margin: 10px 0 4px; font-size: 29px; }
+.login-card > .muted { font-size: 12px; }
+.portal-login-links { display: flex; gap: 18px; margin: 18px 0; padding: 0; border: 0; background: transparent; }
+.portal-login-links a { color: #0869b2; font-size: 13px; }
+.login-footer { right: 35px; bottom: 24px; left: 35px; justify-content: space-between; padding-top: 0; border-top: 0; color: #989ea2; font-size: 9px; }
+.login-footer a { display: inline; }
+
+/* Clean engineer sign-in screen */
+.staff-shell-login { min-height: 100dvh; height: 100dvh; display: grid; grid-template-rows: 76px minmax(0, 1fr); overflow: hidden; background: radial-gradient(circle at 78% 12%, #1679c7 0, transparent 34%), linear-gradient(145deg, #062e55, #0a426f 52%, #061e3b); }
+.staff-shell-login::before { display: none; }
+.staff-shell-login .staff-header { background: #ffffff0d; border-bottom: 1px solid #ffffff22; backdrop-filter: blur(14px); }
+.staff-shell-login .staff-brand { filter: none; }
+.staff-shell-login .staff-header-inner { max-width: 1120px; }
+.staff-shell-login .staff-main { width: min(100%, 760px); max-width: 760px; min-height: 0; height: 100%; align-content: center; padding: 32px 24px 48px; overflow: hidden; }
+.staff-shell-login .staff-welcome { text-align: center; }
+.staff-shell-login .staff-welcome .eyebrow { color: #ffad5d; }
+.staff-shell-login .staff-welcome h1 { color: #fff; font-size: 38px; }
+.staff-shell-login .staff-welcome p { color: #d9e8f5; }
+.staff-shell-login .engineer-ticket-card { width: 100%; padding: 30px 34px; border: 1px solid #ffffff55; border-radius: 26px; background: #f8fbff; box-shadow: 0 24px 65px #031e383d; }
+.staff-portal-switch { display: grid; grid-template-columns: 1fr 1fr; justify-content: initial; margin: 0 0 22px; padding: 5px; background: #edf4f9; border: 1px solid #dce8f2; border-radius: 16px; }
+.staff-portal-switch a { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 56px; color: #6f8396; border-radius: 12px; font-size: 14px; font-weight: 800; }
+.staff-portal-switch a.active { color: #fff; background: linear-gradient(135deg,#1283d0,#075a9e); box-shadow: 0 7px 16px #0b6fbd2b; }
+.staff-portal-switch a span { opacity: .45; }
+.staff-portal-switch a.active span { opacity: 1; }
+.staff-shell-login .engineer-ticket-card .flow-heading { margin-bottom: 18px; }
+.staff-shell-login .engineer-ticket-card .flow-heading strong { color: #092f56; font-size: 23px; }
+.staff-shell-login .engineer-ticket-card .field-label input { background: #fff; }
+.staff-shell-login .engineer-ticket-card .button-primary { background: linear-gradient(135deg, #1085d3, #07579b); }
+@media (max-width: 720px) { .staff-shell-login { height: auto; min-height: 100dvh; overflow: visible; } .staff-shell-login .staff-main { height: auto; min-height: calc(100dvh - 69px); padding: 26px 14px 40px; overflow: visible; } .staff-shell-login .staff-welcome h1 { font-size: 30px; } .staff-shell-login .engineer-ticket-card { padding: 22px 18px; border-radius: 20px; } }
 .overview-page, .data-page { max-width: 1400px; margin: 0 auto; }
 .management-dashboard { display: grid; max-width: 1400px; gap: 16px; margin: 0 auto; }
 .management-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
@@ -583,6 +718,33 @@ body { background: radial-gradient(circle at 90% -10%, #e8f3ff 0, transparent 34
 .field-label input:focus, .field-label select:focus, .field-label textarea:focus { border-color: #4e92ca; box-shadow: 0 0 0 4px #0a6fbd14; }
 .table-scroll table thead th, table thead th { background: #f5f9fd; color: #667d94; }
 .status-pill { border: 1px solid rgba(0,0,0,.035); }
+.sidebar .nav-link:hover,
+.sidebar .nav-link:hover svg,
+.sidebar .nav-link:hover .nav-count { color: #082d52 !important; }
+.sidebar .nav-link:hover { background: #f4f8ff !important; }
+.sidebar-bottom { position: relative; }
+.sidebar-profile-menu { position: absolute; right: 0; bottom: calc(100% + 8px); left: 0; padding: 6px; background: #fff; border: 1px solid #dce7f1; border-radius: 10px; box-shadow: 0 12px 26px #082d5226; }
+.sidebar-profile-menu button { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 10px; color: #082d52; background: transparent; border: 0; border-radius: 7px; font-size: 11px; font-weight: 700; text-align: left; }
+.sidebar-profile-menu button:hover { color: #075ca6; background: #edf6ff; }
+
+/* Keep the admin login screen inside the viewport without page scrolling. */
+.login-page { height: 100dvh; min-height: 600px; overflow: hidden; }
+.login-visual, .login-side { min-height: 0; height: 100%; }
+.login-side { padding: 24px 30px; overflow: hidden; }
+.login-card { width: min(100%, 520px); padding: 24px 26px; }
+.login-card h2 { margin: 7px 0 4px; font-size: 30px; }
+.login-card > .muted { margin-bottom: 16px; }
+.login-card .portal-login-links { margin: 13px 0 16px; }
+.login-card .form-stack { gap: 10px; }
+.login-card .field-label { gap: 5px; }
+.login-card .field-label input { min-height: 45px; }
+.login-card .button-primary { min-height: 47px; }
+@media (max-width: 760px) {
+  .login-page { height: auto; min-height: 100dvh; overflow: visible; }
+  .login-visual, .login-side { height: auto; min-height: 0; }
+  .login-side { overflow: visible; }
+}
+
 @media (max-width: 760px) {
   .sidebar { width: min(86vw, 310px); }
   .page-content, .admin-content { padding-inline: 14px; }
@@ -613,6 +775,142 @@ body { background: radial-gradient(circle at 90% -10%, #e8f3ff 0, transparent 34
 .team-user-member:last-child { border-bottom: 0; }
 .team-user-member .team-row { border-bottom: 0; flex-wrap: wrap; }
 .team-user-password-form { padding: 10px 16px 18px 49px; }
+
+/* Compact salesperson sign-in: keep the complete form inside one viewport. */
+.field-login {
+  height: 100dvh;
+  min-height: 560px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.field-login-brand { display: grid; justify-items: center; gap: 7px; flex: 0 0 auto; }
+.field-login-brand img { width: 220px; max-height: 64px; object-fit: contain; }
+.field-login-card { width: min(100%, 620px); padding: 22px 26px; border-radius: 20px; }
+.field-login-card h1 { margin: 8px 0 5px; font-size: 30px; }
+.field-login-card > p { margin-bottom: 11px; font-size: 12px; }
+.field-login-switch { margin: 12px 0 16px; }
+.field-login-switch a { min-height: 45px; align-items: center; padding: 8px; }
+.field-login-card .form-stack { gap: 10px; }
+.field-login-card .field-label { gap: 5px; font-size: 11px; }
+.field-login-card .field-label input { min-height: 46px; padding: 9px 12px; }
+.field-login-card .button { min-height: 46px; }
+@media (max-width: 720px) {
+  .field-login { min-height: 100dvh; padding: 14px; gap: 10px; }
+  .field-login-brand img { width: 190px; max-height: 54px; }
+  .field-login-card { padding: 19px 17px; border-radius: 17px; }
+  .field-login-card h1 { font-size: 27px; }
+}
+
+/* Keep the engineer and salesperson sign-in shells visually identical. */
+.staff-shell-login {
+  background: radial-gradient(circle at 15% 15%, #197bc722, transparent 28%), linear-gradient(135deg, #062d53, #0b5e99 52%, #f4f8fc 52%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.staff-shell-login .staff-header { width: min(100%, 620px); background: transparent; border: 0; }
+.staff-shell-login .staff-header { position: absolute; top: 24px; left: 0; width: 100%; }
+.staff-shell-login .staff-header-inner { width: 100%; min-height: 56px; justify-content: center; padding: 0; }
+.staff-shell-login .staff-brand { justify-content: center; margin: 0 auto; }
+.staff-shell-login .staff-brand svg, .staff-shell-login .staff-brand img { margin: 0 auto; }
+.staff-shell-login .staff-brand { filter: none; }
+.staff-shell-login .staff-brand small { display: none; }
+.staff-shell-login .staff-account { display: none; }
+.staff-shell-login .staff-main { display: contents; width: auto; max-width: none; padding: 0; }
+.staff-shell-login .staff-welcome { display: none; }
+.staff-shell-login .staff-welcome .eyebrow { color: #a9c9e4; }
+.staff-shell-login .staff-welcome h1 { margin: 8px 0 5px; color: #fff; font-size: 30px; }
+.staff-shell-login .staff-welcome p { margin: 0; color: #d9e8f5; font-size: 12px; }
+.staff-shell-login .engineer-ticket-card { position: relative; width: min(100%, 620px); max-width: 620px; margin: 150px 0 0; padding: 26px 40px 24px; border-radius: 20px; transform: none; }
+.staff-shell-login .engineer-ticket-card::before {
+  display: block;
+  margin-bottom: 17px;
+  color: #092f56;
+  content: "Engineer workspace";
+  white-space: pre-wrap;
+  font: 800 30px/1.18 Manrope, sans-serif;
+  letter-spacing: -1px;
+}
+.staff-shell-login .engineer-ticket-card::after {
+  position: absolute;
+  top: 29px;
+  right: 40px;
+  color: #7890a6;
+  content: "● Secure access";
+  font-size: 11px;
+  font-weight: 700;
+}
+.staff-shell-login .staff-portal-switch { margin: 12px 0 16px; }
+.staff-shell-login .engineer-ticket-card .flow-heading { display: none; }
+.staff-shell-login .engineer-admin-link { display: block; width: max-content; margin-top: 18px; color: #253b50; font-size: 12px; }
+.staff-shell-login .engineer-admin-link:hover { color: #075ca6; text-decoration: underline; }
+.staff-shell-login .staff-portal-switch a { min-height: 45px; font-size: 12px; }
+.staff-shell-login .engineer-ticket-card .flow-heading { margin-bottom: 12px; }
+.staff-shell-login .engineer-ticket-card .flow-heading strong { font-size: 30px; }
+.staff-shell-login .engineer-ticket-card .form-stack { gap: 10px; }
+.staff-shell-login .engineer-ticket-card .field-label { gap: 5px; font-size: 11px; }
+.staff-shell-login .engineer-ticket-card .field-label input { min-height: 46px; }
+.staff-shell-login .engineer-ticket-card .button { min-height: 46px; }
+@media (max-width: 720px) {
+  .staff-shell-login { padding: 14px; gap: 10px; }
+  .staff-shell-login .staff-header-inner { min-height: 48px; }
+  .staff-shell-login .staff-welcome h1 { font-size: 27px; }
+  .staff-shell-login .engineer-ticket-card { margin-top: 105px; padding: 21px 18px; transform: none; }
+  .staff-shell-login .engineer-ticket-card::before { font-size: 27px; }
+  .staff-shell-login .engineer-ticket-card::after { top: 24px; right: 18px; }
+}
+
+/* Engineer login matches the compact salesperson login: one normal page flow,
+   one centered card, and no nested scroll container. */
+.staff-shell-login {
+  display: block;
+  height: auto;
+  min-height: 100vh;
+  overflow: visible;
+}
+.staff-shell-login .staff-header { position: relative; }
+.staff-shell-login .staff-main {
+  display: grid;
+  width: min(100% - 32px, 520px);
+  max-width: 520px;
+  height: auto;
+  min-height: 0;
+  margin: 0 auto;
+  align-content: start;
+  padding: 18px 0 28px;
+  overflow: visible;
+}
+.staff-shell-login .staff-welcome { padding: 0 8px; }
+.staff-shell-login .staff-welcome h1 { margin: 6px 0 7px; font-size: 29px; }
+.staff-shell-login .staff-welcome p { margin-bottom: 13px; font-size: 12px; }
+.staff-shell-login .engineer-ticket-card {
+  width: 100%;
+  max-width: 520px;
+  margin: 0;
+  padding: 20px 24px;
+  border-radius: 20px;
+}
+.staff-shell-login .staff-portal-switch { margin: 0 0 15px; padding: 4px; border-radius: 12px; }
+.staff-shell-login .staff-portal-switch a { min-height: 45px; border-radius: 9px; font-size: 12px; }
+.staff-shell-login .engineer-ticket-card .flow-heading { margin-bottom: 12px; }
+.staff-shell-login .engineer-ticket-card .flow-heading strong { font-size: 20px; }
+.staff-shell-login .engineer-ticket-card .form-stack { gap: 10px; }
+.staff-shell-login .engineer-ticket-card .field-label { gap: 5px; font-size: 11px; }
+.staff-shell-login .engineer-ticket-card .field-label input { min-height: 46px; padding: 9px 12px; }
+.staff-shell-login .engineer-ticket-card .button { min-height: 46px; }
+@media (max-width: 720px) {
+  .staff-shell-login .staff-main { width: min(100% - 28px, 520px); padding: 18px 0 28px; }
+  .staff-shell-login .staff-welcome h1 { font-size: 27px; }
+  .staff-shell-login .engineer-ticket-card { padding: 18px 16px; }
+}
 .team-password-toggle { font-size: 10px; min-height: 32px; padding: 0 9px; }
 .team-password-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 600px) {
@@ -626,3 +924,93 @@ body { background: radial-gradient(circle at 90% -10%, #e8f3ff 0, transparent 34
 .team-member-filters input, .team-member-filters select { min-width: 0; border: 1px solid var(--border, #dfe3e7); border-radius: 7px; padding: 9px 10px; background: var(--panel, #fff); color: var(--ink); font: inherit; font-size: 12px; }
 .team-member-filters input { flex: 1 1 200px; }
 .team-member-filters small { color: var(--muted); font-size: 11px; }
+
+/* Final engineer-login alignment override (must remain last). */
+.staff-shell-login .staff-header {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  width: 100%;
+}
+.staff-shell-login .staff-header-inner { width: 100%; justify-content: center; }
+.staff-shell-login { background: linear-gradient(135deg, #062d53 0%, #0b5e99 52%, #f4f8fc 52%) !important; }
+.staff-shell-login::before { display: none !important; }
+.staff-shell-login .staff-header { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+
+/* Admin login visual polish — content and behavior remain unchanged. */
+.login-page {
+  position: relative;
+  overflow: hidden;
+  background: #f7faff;
+}
+.login-visual {
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(circle at 85% 74%, #167ac744 0 1px, transparent 2px), linear-gradient(145deg, #082f57 0%, #075ca6 58%, #0b75bd 100%);
+}
+.login-visual::before {
+  position: absolute;
+  inset: 0;
+  background: url('/team-support.png') center bottom / auto 82% no-repeat;
+  mix-blend-mode: multiply;
+  opacity: .52;
+  filter: saturate(1.05) brightness(1.2) contrast(1.02);
+  content: "";
+  pointer-events: none;
+}
+.login-visual::after {
+  position: absolute;
+  right: -160px;
+  bottom: -180px;
+  width: 560px;
+  height: 560px;
+  border: 1px solid #ffffff22;
+  border-radius: 50%;
+  box-shadow: 0 0 0 38px #ffffff0b, 0 0 0 76px #ffffff07;
+  content: "";
+  pointer-events: none;
+}
+.visual-copy { position: relative; z-index: 1; }
+.login-visual > .brand { position: relative; z-index: 1; }
+.visual-copy h1 { text-shadow: 0 8px 28px #031c3540; }
+.login-side {
+  background: linear-gradient(145deg, #fffaf4 0%, #fff0df 100%);
+}
+.login-card {
+  padding: 34px;
+  border: 1px solid #e0eaf4;
+  border-radius: 22px;
+  background: #ffffffd9;
+  box-shadow: 0 24px 60px #183d5b12;
+  backdrop-filter: blur(10px);
+}
+.login-card h2 { color: #092f56; }
+.login-card .field-label input { min-height: 48px; border-radius: 11px; background: #fbfdff; }
+.login-card .button-primary { min-height: 50px; border-radius: 11px; }
+.portal-login-links a { font-weight: 700; }
+@media (max-width: 760px) {
+  .login-page { grid-template-columns: 1fr; }
+  .login-visual { min-height: 230px; padding: 24px 22px; }
+  .visual-copy { margin: 30px 0 0; }
+  .visual-copy h1 { font-size: 34px; }
+  .login-side { min-height: calc(100vh - 230px); padding: 30px 18px 54px; }
+  .login-card { padding: 24px 20px; border-radius: 17px; }
+}
+.staff-shell-login .engineer-ticket-card {
+  margin-top: 62px !important;
+  transform: none !important;
+}
+.staff-shell-login .engineer-ticket-card::before,
+.staff-shell-login .engineer-ticket-card::after { display: none; }
+.staff-shell-login .engineer-login-heading { position: relative; margin-bottom: 17px; }
+.staff-shell-login .engineer-login-heading .eyebrow { display: block; margin-bottom: 15px; color: #8996a4; }
+.staff-shell-login .engineer-login-heading .login-status { position: absolute; top: 0; right: 0; }
+.staff-shell-login .engineer-login-heading h1 { margin: 0 0 8px; color: #092f56; font: 800 34px/1.1 Manrope, sans-serif; letter-spacing: -1.4px; }
+.staff-shell-login .engineer-login-heading p { margin: 0; color: #6d8195; font-size: 13px; line-height: 1.6; }
+.staff-shell-login .engineer-ticket-card .flow-heading { display: none; }
+@media (max-width: 720px) {
+  .staff-shell-login .engineer-ticket-card { margin-top: 46px !important; }
+  .staff-shell-login .engineer-login-heading h1 { font-size: 28px; }
+}
+.theme-toggle{display:none!important}
+.sidebar .sidebar-bottom{display:none!important}

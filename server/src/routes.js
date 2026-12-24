@@ -31,7 +31,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification } from './models.js';
+import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification, SalaryProfile } from './models.js';
 import { config } from './config.js';
 import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './middleware.js';
 import { createOtpChallenge, notifyBackOffice, notifyEngineerAssignment, sendCustomerConfirmation, verifyOtpChallenge } from './services.js';
@@ -966,35 +966,70 @@ router.patch('/engineers/:id/password', authenticate, allowRoles('admin'), [
   res.json({ message: 'Engineer password updated.' });
 }));
 
+const salaryAmount = value => Math.max(0, Number(value) || 0);
+function normalizeSalary(input) {
+  const fields = ['basic', 'hra', 'conveyance', 'medical', 'special', 'otherAllowances', 'incentives', 'bonus', 'overtimeRate', 'professionalTax', 'providentFund', 'otherDeductions'];
+  const row = Object.fromEntries(fields.map(field => [field, salaryAmount(input[field])]));
+  row.customComponents = Array.isArray(input.customComponents) ? input.customComponents.filter(item => item?.name).map(item => ({ name: String(item.name).trim().slice(0, 80), amount: salaryAmount(item.amount), type: item.type === 'deduction' ? 'deduction' : 'earning' })) : [];
+  row.gross = ['basic', 'hra', 'conveyance', 'medical', 'special', 'otherAllowances', 'incentives', 'bonus'].reduce((sum, field) => sum + row[field], 0) + row.customComponents.filter(item => item.type === 'earning').reduce((sum, item) => sum + item.amount, 0);
+  row.estimatedNet = row.gross - row.professionalTax - row.providentFund - row.otherDeductions - row.customComponents.filter(item => item.type === 'deduction').reduce((sum, item) => sum + item.amount, 0);
+  return { ...input, ...row, salaryType: ['Monthly', 'Daily', 'Hourly'].includes(input.salaryType) ? input.salaryType : 'Monthly', effectiveFrom: input.effectiveFrom || new Date().toISOString().slice(0, 10) };
+}
+router.get('/salary-profiles', authenticate, allowRoles('admin'), asyncHandler(async (_req, res) => {
+  const [users, engineers, profiles] = await Promise.all([
+    User.find({ deletedAt: null, active: { $ne: false } }).select('name email role department').sort({ name: 1 }).lean(),
+    Engineer.find({ deletedAt: null, active: true }).select('name mobile').sort({ name: 1 }).lean(),
+    SalaryProfile.find().lean()
+  ]);
+  const map = new Map(profiles.map(profile => [String(profile.employeeId), profile]));
+  res.json({ items: [...users.map(employee => ({ ...employee, employeeType: 'User', salary: map.get(String(employee._id)) || null })), ...engineers.map(employee => ({ ...employee, employeeType: 'Engineer', department: 'Engineer', salary: map.get(String(employee._id)) || null }))] });
+}));
+router.put('/employees/:type/:id/salary', authenticate, allowRoles('admin'), [param('type').isIn(['User', 'Engineer']), param('id').isMongoId(), body('effectiveFrom').isISO8601(), validate], asyncHandler(async (req, res) => {
+  const Model = req.params.type === 'User' ? User : Engineer;
+  const employee = await Model.findOne({ _id: req.params.id, ...(req.params.type === 'User' ? { deletedAt: null } : { active: true }) }).select('_id name department');
+  if (!employee) return res.status(404).json({ message: 'Employee not found.' });
+  const revision = normalizeSalary(req.body);
+  const profile = await SalaryProfile.findOne({ employeeId: employee._id });
+  if (profile) { if (profile.current) profile.history.push(profile.current); profile.current = revision; await profile.save(); }
+  else await SalaryProfile.create({ employeeId: employee._id, employeeType: req.params.type, current: revision });
+  res.json({ salary: await SalaryProfile.findOne({ employeeId: employee._id }).lean() });
+}));
+router.get('/employees/:type/:id/salary', authenticate, allowRoles('admin'), [param('type').isIn(['User', 'Engineer']), param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  res.json({ salary: await SalaryProfile.findOne({ employeeId: req.params.id, employeeType: req.params.type }).lean() });
+}));
+
 router.get('/management-dashboard', authenticate, allowRoles('admin', 'service'), [
   query('from').isString().custom(isValidDateKey),
   query('to').isString().custom(isValidDateKey),
+  query('status').optional().isIn(['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed']),
   validate
 ], asyncHandler(async (req, res) => {
-  const { from, to } = req.query;
+  const { from, to, status } = req.query;
   if (from > to) return res.status(422).json({ message: 'The start date must be on or before the end date.' });
   const range = dashboardDateKeys(from, to);
   const dateFilter = { $gte: range.start, $lt: range.end };
   const periodMatch = (field) => ({ [field]: dateFilter });
+  const ticketPeriodMatch = { createdAt: dateFilter, ...(status ? { status } : {}) };
+  const installationPeriodMatch = periodMatch('installationDate');
   const [ticketStatusCounts, installationCount, pendingMachines, createdMachines, recentInstallations, ticketTrend, installationTrend] = await Promise.all([
     Ticket.aggregate([
-      { $match: periodMatch('createdAt') },
+      { $match: ticketPeriodMatch },
       { $group: { _id: '$status', count: { $sum: 1 } } }
     ]),
-    Installation.countDocuments(periodMatch('installationDate')),
+    Installation.countDocuments(installationPeriodMatch),
     Machine.countDocuments({ ...periodMatch('createdAt'), status: 'generated' }),
     Machine.countDocuments(periodMatch('createdAt')),
-    Installation.find(periodMatch('installationDate'))
+    Installation.find(installationPeriodMatch)
       .populate('machine', 'machineCode')
       .sort({ installationDate: -1 })
       .limit(10)
       .lean(),
     Ticket.aggregate([
-      { $match: periodMatch('createdAt') },
+      { $match: ticketPeriodMatch },
       { $group: { _id: { $dateToString: { format: range.bucket === 'day' ? '%Y-%m-%d' : '%Y-%m', date: '$createdAt', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } }
     ]),
     Installation.aggregate([
-      { $match: periodMatch('installationDate') },
+      { $match: installationPeriodMatch },
       { $group: { _id: { $dateToString: { format: range.bucket === 'day' ? '%Y-%m-%d' : '%Y-%m', date: '$installationDate', timezone: 'Asia/Kolkata' } }, count: { $sum: 1 } } }
     ])
   ]);

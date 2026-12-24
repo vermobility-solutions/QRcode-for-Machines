@@ -112,7 +112,7 @@ router.get('/records', asyncHandler(async (req, res) => {
   } else people = [{ _id: req.user.id, name: req.user.name, role: req.user.role }];
   if (people.length * daysBetween(from, to) > 20000) fail('Narrow the employee or date filter (maximum 20,000 rows).');
   const ids = people.map(p => p._id);
-  const [rows, profiles, shifts, holidays, leaves] = await Promise.all([Attendance.find({ engineer: { $in: ids }, dateKey: { $gte: from, $lte: to } }).lean(), Profile.find({ employee: { $in: ids } }).lean(), Shift.find().sort({ _id: 1 }).lean(), Holiday.find({ dateKey: { $gte: from, $lte: to } }).lean(), Request.find({ employee: { $in: ids }, kind: 'leave', status: 'approved', from: { $lte: to }, to: { $gte: from } }).lean()]);
+  const [rows, profiles, shifts, holidays, leaves, leaveTypes] = await Promise.all([Attendance.find({ engineer: { $in: ids }, dateKey: { $gte: from, $lte: to } }).lean(), Profile.find({ employee: { $in: ids } }).lean(), Shift.find().sort({ _id: 1 }).lean(), Holiday.find({ dateKey: { $gte: from, $lte: to } }).lean(), Request.find({ employee: { $in: ids }, kind: 'leave', status: 'approved', from: { $lte: to }, to: { $gte: from } }).lean(), LeaveType.find().lean()]);
   const lookup = new Map(rows.map(r => [String(r.engineer) + r.dateKey, r]));
   let items = []; const matchedPeople = new Set();
   for (const person of people) {
@@ -125,7 +125,10 @@ router.get('/records', asyncHandler(async (req, res) => {
       const row = lookup.get(String(person._id) + key);
       const item = row || { engineer: person._id, engineerName: person.name, employeeRole: person.role, dateKey: key, department: profile.department, branch: profile.branch, shiftSnapshot: shift, audit: [] };
       const absence = absenceStatus(key, settings, shift, holidays, leaves.filter(l => String(l.employee) === String(person._id)));
-      const result = row ? { ...calculateAttendance(row, settings, shift), ...(!row.punchInAt && absence === 'leave' ? { status: 'leave' } : {}) } : { ...calculateAttendance(item, settings, shift), status: absence };
+      const leave = leaves.find(l => String(l.employee) === String(person._id) && l.from <= key && l.to >= key);
+      const leaveType = leave && leaveTypes.find(t => String(t._id) === String(leave.leaveType));
+      const leaveStatus = leaveType ? (leaveType.paid ? 'paid-leave' : 'unpaid-leave') : 'leave';
+      const result = row ? { ...calculateAttendance(row, settings, shift), ...(!row.punchInAt && absence === 'leave' ? { status: leaveStatus, attendanceStatus: leaveStatus } : {}) } : { ...calculateAttendance(item, settings, shift), status: absence === 'leave' ? leaveStatus : absence, attendanceStatus: absence === 'leave' ? leaveStatus : absence };
       items.push({ ...item, employeeRole: item.employeeRole || 'engineer', shiftName: item.shiftSnapshot?.name || shift.name || 'Default (09:30–18:30)', ...result });
     }
   }
@@ -135,10 +138,14 @@ router.get('/records', asyncHandler(async (req, res) => {
   if (report === 'early') items = items.filter(i => i.earlyMinutes > 0);
   if (report === 'overtime') items = items.filter(i => i.overtimeMinutes > 0);
   if (report === 'absence') items = items.filter(i => i.status === 'absent');
-  if (report === 'leave') items = items.filter(i => i.status === 'leave');
+  if (report === 'leave') items = items.filter(i => ['leave', 'paid-leave', 'unpaid-leave'].includes(i.status));
   if (report === 'corrections') items = items.filter(i => i.audit?.some(a => ['correction', 'manual'].includes(a.action)));
+  const leniencyDays = Number(settings.monthlyLeniencyDays ?? 4);
+  const occurrenceGroups = new Map();
+  items.forEach(item => { if (item.late || item.earlyLogout) { const key = String(item.engineer) + ':' + item.dateKey.slice(0, 7); if (!occurrenceGroups.has(key)) occurrenceGroups.set(key, new Set()); occurrenceGroups.get(key).add(item.dateKey); } });
+  items.forEach(item => { const key = String(item.engineer) + ':' + item.dateKey.slice(0, 7); const total = occurrenceGroups.get(key)?.size || 0; item.lateEarlyOccurrences = total; item.leniencyUsed = Math.min(total, leniencyDays); item.remainingLeniency = Math.max(0, leniencyDays - total); item.penaltyEligibleDays = Math.max(0, total - leniencyDays); });
   items.sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.engineerName.localeCompare(b.engineerName));
-  const summary = { totalEmployees: matchedPeople.size, present: items.filter(i => ['present', 'working', 'on-break', 'half-day'].includes(i.status)).length, absent: items.filter(i => i.status === 'absent').length, late: items.filter(i => i.lateMinutes > 0).length, halfDays: items.filter(i => i.status === 'half-day').length, leave: items.filter(i => i.status === 'leave').length, working: items.filter(i => i.status === 'working').length, onBreak: items.filter(i => i.status === 'on-break').length, overtimeMinutes: items.reduce((n, i) => n + i.overtimeMinutes, 0) };
+  const summary = { totalEmployees: matchedPeople.size, present: items.filter(i => ['present', 'working', 'on-break', 'half-day'].includes(i.status)).length, absent: items.filter(i => i.status === 'absent').length, late: items.filter(i => i.lateMinutes > 0).length, halfDays: items.filter(i => i.status === 'half-day').length, incompleteHours: items.filter(i => i.incompleteHours).length, leave: items.filter(i => ['leave', 'paid-leave', 'unpaid-leave'].includes(i.status)).length, paidLeave: items.filter(i => i.status === 'paid-leave').length, unpaidLeave: items.filter(i => i.status === 'unpaid-leave').length, working: items.filter(i => i.status === 'working').length, onBreak: items.filter(i => i.status === 'on-break').length, overtimeMinutes: items.reduce((n, i) => n + i.overtimeMinutes, 0), monthlyLeniencyDays: leniencyDays, totalLateEarlyOccurrences: [...occurrenceGroups.values()].reduce((n, dates) => n + dates.size, 0), penaltyEligibleDays: [...occurrenceGroups.values()].reduce((n, dates) => n + Math.max(0, dates.size - leniencyDays), 0) };
   if (req.query.format) {
     if (req.user.role !== 'admin') fail('Admin access required.', 403);
     const columns = ['dateKey', 'engineer', 'engineerName', 'employeeRole', 'department', 'branch', 'shiftName', 'punchInAt', 'punchOutAt', 'grossMinutes', 'breakMinutes', 'netMinutes', 'lateMinutes', 'earlyMinutes', 'overtimeMinutes', 'status', 'remarks'];
@@ -222,11 +229,11 @@ router.post('/requests/:id/decision', admin, asyncHandler(async (req, res) => {
   res.json({ item });
 }));
 router.put('/settings', admin, asyncHandler(async (req, res) => {
-  const allowed = ['gpsRequired', 'selfieRequired', 'geofenceRadius', 'officeLatitude', 'officeLongitude', 'graceMinutes', 'earlyGraceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'overtimeAfterMinutes', 'overtimeEnabled', 'breaksPaid', 'maxBreakMinutes', 'automaticAbsent', 'weeklyOffs'];
+  const allowed = ['gpsRequired', 'selfieRequired', 'geofenceRadius', 'officeLatitude', 'officeLongitude', 'graceMinutes', 'earlyGraceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'overtimeAfterMinutes', 'overtimeEnabled', 'breaksPaid', 'breakDurationMinutes', 'maxBreakMinutes', 'monthlyLeniencyDays', 'automaticAbsent', 'weeklyOffs'];
   if (Object.keys(req.body).some(k => !allowed.includes(k))) fail('Unsupported policy setting.');
   const values = { ...await policy(), ...req.body };
   for (const k of ['gpsRequired', 'selfieRequired', 'overtimeEnabled', 'breaksPaid', 'automaticAbsent']) if (typeof values[k] !== 'boolean') fail('Invalid boolean policy setting.');
-  for (const k of ['geofenceRadius', 'graceMinutes', 'earlyGraceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'overtimeAfterMinutes', 'maxBreakMinutes']) if (!Number.isFinite(values[k]) || values[k] < 0 || values[k] > 100000) fail('Invalid numeric policy setting.');
+  for (const k of ['geofenceRadius', 'graceMinutes', 'earlyGraceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'overtimeAfterMinutes', 'breakDurationMinutes', 'maxBreakMinutes', 'monthlyLeniencyDays']) if (!Number.isFinite(values[k]) || values[k] < 0 || values[k] > 100000) fail('Invalid numeric policy setting.');
   if (values.fullDayMinutes < 1 || values.halfDayMinutes > values.fullDayMinutes) fail('Half-day threshold must not exceed full-day threshold.');
   if (!Number.isFinite(values.officeLatitude) || Math.abs(values.officeLatitude) > 90 || !Number.isFinite(values.officeLongitude) || Math.abs(values.officeLongitude) > 180) fail('Invalid office coordinates.');
   validateOffs(values.weeklyOffs);
@@ -235,11 +242,11 @@ router.put('/settings', admin, asyncHandler(async (req, res) => {
 function validateOffs(values) { if (!Array.isArray(values) || values.some(v => !Number.isInteger(v) || v < 0 || v > 6)) fail('Weekly offs must use weekday numbers 0–6.'); }
 router.put('/shifts/:id', admin, asyncHandler(async (req, res) => {
   const b = req.body;
-  if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 100 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.end)) fail('Provide shift name and valid start/end times.');
+  if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 100 || !['fixed', 'flexible'].includes(b.kind || 'fixed') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.end)) fail('Provide shift name, type and valid start/end times.');
   for (const k of ['graceMinutes', 'fullDayMinutes', 'halfDayMinutes']) if (!Number.isFinite(b[k]) || b[k] < 0 || b[k] > 1440) fail('Shift minutes must be between 0 and 1440.');
   if (b.fullDayMinutes < 1 || b.halfDayMinutes > b.fullDayMinutes) fail('Invalid shift thresholds.'); validateOffs(b.weeklyOffs);
   if (!Array.isArray(b.employees) || b.employees.some(e => !mongoose.isValidObjectId(e)) || !Array.isArray(b.departments) || b.departments.some(d => typeof d !== 'string' || d.length > 100)) fail('Invalid shift assignments.');
-  const data = Object.fromEntries(['name', 'start', 'end', 'graceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'weeklyOffs', 'employees', 'departments'].map(k => [k, b[k]]));
+  const data = Object.fromEntries(['name', 'kind', 'start', 'end', 'earliestStart', 'latestStart', 'graceMinutes', 'fullDayMinutes', 'halfDayMinutes', 'weeklyOffs', 'employees', 'departments'].map(k => [k, b[k]]));
   const item = req.params.id === 'new' ? await Shift.create(data) : await Shift.findByIdAndUpdate(id(req.params.id), data, { new: true, runValidators: true }); if (!item) fail('Shift not found.', 404);
   await Shift.updateMany({ _id: { $ne: item._id } }, { $pull: { employees: { $in: data.employees }, departments: { $in: data.departments } } });
   res.json({ item });

@@ -17,11 +17,14 @@ export function calculateAttendance(row, policy = {}, shift = {}, now = new Date
   const breakMinutes = (row.breaks || []).reduce((sum, b) => sum + minutes(Math.max(start, new Date(b.start)), Math.min(end, new Date(b.end || end))), 0);
   const netMinutes = Math.max(0, grossMinutes - (policy.breaksPaid ? 0 : breakMinutes));
   const bounds = shiftBounds(row.dateKey, shift);
-  const lateMinutes = Math.max(0, minutes(bounds.start, start) - (shift.graceMinutes ?? policy.graceMinutes ?? 15));
-  const earlyMinutes = row.punchOutAt ? Math.max(0, minutes(end, bounds.end) - (policy.earlyGraceMinutes ?? 0)) : 0;
-  const full = shift.fullDayMinutes ?? policy.fullDayMinutes ?? 480;
-  const half = shift.halfDayMinutes ?? policy.halfDayMinutes ?? 240;
-  return { status: row.overrideStatus || (!row.punchOutAt ? ((row.breaks || []).some(b => !b.end) ? 'on-break' : 'working') : netMinutes >= full ? 'present' : netMinutes >= half ? 'half-day' : 'absent'), grossMinutes, breakMinutes, netMinutes, lateMinutes, earlyMinutes, overtimeMinutes: policy.overtimeEnabled === false ? 0 : Math.max(0, netMinutes - (policy.overtimeAfterMinutes ?? full)), breakExceeded: breakMinutes > (policy.maxBreakMinutes ?? 60) };
+  const flexibleStart = shift.kind === 'flexible' && shift.earliestStart ? new Date(`${row.dateKey}T${shift.earliestStart}:00+05:30`) : bounds.start;
+  const lateMinutes = Math.max(0, minutes(flexibleStart, start) - (shift.graceMinutes ?? policy.graceMinutes ?? 15));
+  const full = shift.fullDayMinutes ?? policy.fullDayMinutes ?? 540;
+  const half = shift.halfDayMinutes ?? policy.halfDayMinutes ?? 270;
+  const earlyMinutes = row.punchOutAt && shift.kind !== 'flexible' ? Math.max(0, minutes(end, bounds.end) - (policy.earlyGraceMinutes ?? 0)) : row.punchOutAt && netMinutes < full ? Math.max(0, full - netMinutes) : 0;
+  const incompleteHours = Boolean(row.punchOutAt && netMinutes < full);
+  const baseStatus = !row.punchOutAt ? ((row.breaks || []).some(b => !b.end) ? 'on-break' : 'working') : netMinutes >= full ? 'present' : netMinutes >= half ? 'half-day' : 'incomplete-hours';
+  return { status: row.overrideStatus || baseStatus, attendanceStatus: row.overrideStatus || (baseStatus === 'incomplete-hours' ? 'incomplete-hours' : baseStatus), grossMinutes, breakMinutes, netMinutes, lateMinutes, earlyMinutes, late: lateMinutes > 0, earlyLogout: earlyMinutes > 0, incompleteHours, overtimeMinutes: policy.overtimeEnabled === false ? 0 : Math.max(0, netMinutes - (policy.overtimeAfterMinutes ?? full)), breakExceeded: breakMinutes > (policy.maxBreakMinutes ?? 60) };
 }
 export function distanceMeters(a, b) {
   const rad = n => n * Math.PI / 180;

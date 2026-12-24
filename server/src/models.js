@@ -166,6 +166,14 @@ export const Ticket = model('Ticket', ticketSchema);
 export const Engineer = model('Engineer', engineerSchema);
 export const EngineerAttendanceRecord = model('EngineerAttendanceRecord', engineerAttendanceSchema);
 export const User = model('User', userSchema);
+const salaryRevisionSchema = new Schema({
+  effectiveFrom: { type: String, required: true }, salaryType: { type: String, enum: ['Monthly', 'Daily', 'Hourly'], default: 'Monthly' },
+  department: String, designation: String, joiningDate: String,
+  basic: { type: Number, default: 0 }, hra: { type: Number, default: 0 }, conveyance: { type: Number, default: 0 }, medical: { type: Number, default: 0 }, special: { type: Number, default: 0 }, otherAllowances: { type: Number, default: 0 }, incentives: { type: Number, default: 0 }, bonus: { type: Number, default: 0 }, overtimeRate: { type: Number, default: 0 }, professionalTax: { type: Number, default: 0 }, providentFund: { type: Number, default: 0 }, otherDeductions: { type: Number, default: 0 }, customComponents: [{ name: String, amount: Number, type: { type: String, enum: ['earning', 'deduction'], default: 'earning' } }],
+  gross: { type: Number, default: 0 }, estimatedNet: { type: Number, default: 0 }, changedAt: { type: Date, default: Date.now }
+}, { _id: true });
+const salaryProfileSchema = new Schema({ employeeId: { type: Schema.Types.ObjectId, required: true, unique: true, index: true }, employeeType: { type: String, enum: ['User', 'Engineer'], required: true }, current: { type: salaryRevisionSchema, default: null }, history: { type: [salaryRevisionSchema], default: [] } }, { timestamps: true });
+export const SalaryProfile = model('SalaryProfile', salaryProfileSchema);
 export const OtpChallenge = model('OtpChallenge', otpSchema);
 const engineerNotificationSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },

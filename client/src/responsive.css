@@ -104,10 +104,15 @@ img,video,canvas{max-width:100%}
 }
 @media(max-width:800px){
  .login-page{display:block}
- .login-visual{display:none}
- .login-side{min-height:100dvh;align-items:flex-start;padding:25px 20px 70px}
- .mobile-brand{display:block;position:absolute;top:22px;left:20px}
- .login-card{margin:105px auto 0}
+ .login-visual{display:flex;min-height:260px;padding:22px;gap:0}
+ .login-visual>.brand .company-logo{width:clamp(145px,42vw,185px)}
+ .login-visual::before{background-position:right bottom;background-size:auto 68%;opacity:.34}
+ .visual-copy{max-width:min(100%,440px);margin:22px 0 0}
+ .visual-copy h1{font-size:clamp(30px,8vw,36px);letter-spacing:-1.8px}
+ .visual-copy>p{max-width:340px;font-size:12px;line-height:1.55}
+ .login-side{min-height:auto;align-items:center;padding:28px 18px 72px}
+ .mobile-brand{display:none}
+ .login-side .login-card{margin:0 auto}
  .login-footer{right:20px;left:20px}
 }
 @media(prefers-reduced-motion:reduce){.sidebar,.biz-trend-bars i{transition:none!important}}

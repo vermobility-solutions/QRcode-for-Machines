@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { authenticate, allowRoles, asyncHandler } from './middleware.js';
 import { Product, SalesAudit } from './sales-models.js';
 const router = Router();
-const columns = ['name', 'make', 'model', 'price', 'stock', 'tax', 'specifications', 'itemType', 'hsn', 'itemCode', 'unit', 'secondaryUnit', 'conversionFactor', 'salePriceIncludesTax', 'mrp', 'discount', 'discountType', 'wholesalePrice', 'wholesalePriceIncludesTax', 'minWholesaleQty', 'purchasePrice', 'purchasePriceIncludesTax', 'stockValuePrice', 'stockAsOf', 'minStock', 'stockLocation', 'batch'];
+const columns = ['name', 'category', 'subCategory', 'itemType', 'hsn', 'unit', 'secondaryUnit', 'conversionFactor', 'specifications', 'itemCode', 'make', 'model', 'photo', 'price', 'salePriceIncludesTax', 'mrp', 'discount', 'discountType', 'wholesalePrice', 'wholesalePriceIncludesTax', 'minWholesaleQty', 'purchasePrice', 'purchasePriceIncludesTax', 'tax', 'stock', 'stockValuePrice', 'stockAsOf', 'minStock', 'stockLocation', 'batch'];
 const required = ['name', 'price', 'stock'];
 const fail = message => Object.assign(new Error(message), { status: 422 });
 const key = p => [p.name, p.make, p.model].map(v => v.trim().toLowerCase()).join('\u0000');
@@ -17,14 +17,10 @@ const schema = z.object({ name: text, make: text, model: text, price: z.coerce.n
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single('file');
 router.use(authenticate, allowRoles('admin'));
 router.get('/template', asyncHandler(async (req, res) => {
-  if (req.query.format === 'csv') return res.type('text/csv').attachment('product-import-template.csv').send('\uFEFF' + columns.join(',') + '\r\n');
   const workbook = new ExcelJS.Workbook(); const sheet = workbook.addWorksheet('Products', { views: [{ state: 'frozen', ySplit: 1 }] });
   sheet.columns = columns.map(k => ({ header: k, key: k, width: k === 'specifications' ? 50 : 24 }));
   sheet.getRow(1).height = 30; sheet.getRow(1).eachCell(cell => { cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF145C4A' } }; });
   sheet.getColumn('model').numFmt = '@'; sheet.getColumn('price').numFmt = '#,##0.00'; sheet.getColumn('stock').numFmt = '0'; sheet.autoFilter = 'A1:AA1';
-  const guide = workbook.addWorksheet('Instructions'); guide.columns = [{ width: 25 }, { width: 100 }];
-  guide.addRows([['Product import', 'Fill the Products sheet. Keep the headers in row 1 unchanged.'], ['Required columns', 'name, price (INR), stock (whole number). Make and model are optional.'], ['Optional columns', 'tax: percentage from 0 to 100, defaults to 18. specifications: up to 4000 characters.'], ['Limits', 'Up to 500 products, 5 MB. CSV or .xlsx only. Save old .xls files as .xlsx first.'], ['Duplicates', 'Same name, make and model (ignoring case) are skipped. Existing products and stock are never overwritten.'], ['Additional fields', 'itemType: product or service; unit and secondaryUnit; conversionFactor; hsn; itemCode; mrp; discount and discountType (percentage or amount); wholesalePrice and minWholesaleQty; purchasePrice; stockValuePrice; stockAsOf (YYYY-MM-DD); minStock; stockLocation; batch.'], ['Tax basis', 'salePriceIncludesTax, wholesalePriceIncludesTax and purchasePriceIncludesTax: true or false. price is the entered sale price.'], ['Preview', 'Review errors, then import the valid rows. Blank rows are ignored.']]);
-  guide.eachRow(row => { row.height = 36; row.alignment = { wrapText: true, vertical: 'top' }; }); guide.getRow(1).font = { bold: true };
   res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment('product-import-template.xlsx').send(Buffer.from(await workbook.xlsx.writeBuffer()));
 }));
 router.post('/', (req, res, next) => upload(req, res, error => error ? res.status(422).json({ message: error.code === 'LIMIT_FILE_SIZE' ? 'File must be 5 MB or smaller.' : 'Upload one CSV or .xlsx file.' }) : next()), asyncHandler(async (req, res) => {
@@ -53,6 +49,8 @@ router.post('/', (req, res, next) => upload(req, res, error => error ? res.statu
         if (!['true', 'false'].includes(input[k].toLowerCase())) throw new Error(k + ': use true or false.');
         input[k] = input[k].toLowerCase() === 'true';
       }
+      if (input.photo) { if (!/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/i.test(input.photo)) throw new Error('photo: use a valid uploaded photo URL (/uploads/<filename>).'); input.image = { filename: input.photo.split('/').pop(), url: input.photo }; }
+      delete input.photo;
       parsed = productData(input);
     } catch (e) { issues.push({ row: number, message: e.message }); continue; }
     const data = { data: parsed };

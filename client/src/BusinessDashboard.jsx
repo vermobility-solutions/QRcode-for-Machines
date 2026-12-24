@@ -8,15 +8,17 @@ import './business-dashboard.css';
 const number = value => value == null ? '—' : Number(value).toLocaleString('en-IN');
 const money = value => value == null ? '—' : new Intl.NumberFormat('en-IN', { style:'currency',currency:'INR',maximumFractionDigits:0 }).format(value/100);
 const date = value => new Date(value).toLocaleDateString('en-IN',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
-function useDashboard(user, range, revision, minimal=false){
+function useDashboard(user, range, revision, filters={}, minimal=false){
   const [data,setData]=useState({}),[errors,setErrors]=useState([]),[loading,setLoading]=useState(true);
   useEffect(()=>{
     const controller=new AbortController();setLoading(true);setErrors([]);setData({});
-    const query=range?`?from=${range.from}&to=${range.to}`:'';
+    const params=new URLSearchParams(range||{});
+    if(filters.status) params.set('status', filters.status);
+    const query=range?`?${params}`:'';
     const sources=[['overview','/dashboard','Service overview'],...(!minimal?[['analytics','/management-dashboard'+query,'Activity report'],...(user.role==='admin'?[['revenue','/admin/revenue'+query,'Payment summary'],['finance','/finance/summary'+query,'Expense summary']]:[])]:[])];
     Promise.allSettled(sources.map(async([key,path,label])=>{try{const result=await request(path,{signal:controller.signal});if(!controller.signal.aborted)setData(current=>({...current,[key]:result}));}catch(error){if(!controller.signal.aborted)setErrors(current=>[...current,label+' could not be loaded.']);}})).then(()=>{if(!controller.signal.aborted)setLoading(false);});
     return()=>controller.abort();
-  },[user.role,range?.from,range?.to,revision,minimal]);
+  },[user.role,range?.from,range?.to,filters.status,revision,minimal]);
   return {data,errors,loading};
 }
 function Metric({label,value,detail,icon:Icon,tint='mint',loading}){
@@ -37,8 +39,8 @@ function Fleet({stats,loading}){
   const registeredPercent=total?registered/total*100:0,installedPercent=total?installed/total*100:0;
   return <section className="panel biz-card"><CardHeading eyebrow="CURRENT FLEET" title="Machine overview"><Link className="panel-link" to="/admin/service/machines">View fleet <ArrowRight size={13}/></Link></CardHeading><div className="biz-fleet"><div className="biz-donut" role="img" aria-label={stats?`${total} machines: ${registered} registered, ${installed} installed, ${pending} awaiting installation`:'Loading machine overview'} style={{background:`conic-gradient(#075ca6 0 ${registeredPercent}%,#8ab6e3 ${registeredPercent}% ${registeredPercent+installedPercent}%,#e6eef7 ${registeredPercent+installedPercent}% 100%)`}}><div><strong>{loading&&!stats?'—':number(stats?.machines)}</strong><span>Total machines</span></div></div><div className="biz-fleet-legend">{[['Registered',registered,'#075ca6'],['Installed',installed,'#8ab6e3'],['Awaiting installation',pending,'#e6eef7']].map(([label,value,color])=><div key={label}><span><i style={{background:color}}/>{label}</span><b>{stats?number(value):'—'}</b></div>)}</div></div></section>;
 }
-export function BusinessDashboard({user,range,filter}){
-  const [revision,setRevision]=useState(0);const {data,errors,loading}=useDashboard(user,range,revision);
+export function BusinessDashboard({user,range,filter,filters={}}){
+  const [revision,setRevision]=useState(0);const {data,errors,loading}=useDashboard(user,range,revision,filters);
   const stats=data.overview?.stats,period=data.analytics,revenue=data.revenue?.totals,finance=data.finance?.totals;
   const statuses=period?.service.byStatus||[];const total=statuses.reduce((sum,item)=>sum+item.count,0);
   const dateText=new Intl.DateTimeFormat('en-IN',{weekday:'short',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Kolkata'}).format(new Date());
