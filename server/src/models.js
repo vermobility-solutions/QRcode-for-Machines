@@ -125,7 +125,6 @@ ticketSchema.index({ createdAt: -1 });
 ticketSchema.index({ 'affectedProducts.machine': 1, createdAt: -1 });
 const engineerSchema = new Schema({
   deletedAt: { type: Date, default: null }, deletedBy: { type: Schema.Types.ObjectId, ref: 'User' }, deletedByName: String,
-  pendingInstallation: String,
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
   passwordHash: String,
@@ -177,7 +176,9 @@ export const SalaryProfile = model('SalaryProfile', salaryProfileSchema);
 export const OtpChallenge = model('OtpChallenge', otpSchema);
 const engineerNotificationSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
-  order: { type: Schema.Types.ObjectId, ref: 'SalesOrder', required: function () { return this.type !== 'service'; } },
+  order: { type: Schema.Types.ObjectId, ref: 'SalesOrder', required: function () { return this.type !== 'service' && !this.installationRequest; } },
+  installationRequest: { type: Schema.Types.ObjectId, ref: 'InstallationRequest' },
+  requestReference: { type: String, maxlength: 100 },
   type: { type: String, enum: ['installation', 'service'], default: 'installation' },
   ticket: { type: Schema.Types.ObjectId, ref: 'Ticket' },
   ticketNumber: String,
@@ -185,9 +186,10 @@ const engineerNotificationSchema = new Schema({
   message: { type: String, required: true, maxlength: 2000 },
   customerName: { type: String, required: true, maxlength: 200 },
   address: { type: String, maxlength: 1000 },
-  quotationNumber: { type: String, required: function () { return this.type !== 'service'; }, maxlength: 100 },
+  quotationNumber: { type: String, required: function () { return this.type !== 'service' && !this.installationRequest; }, maxlength: 100 },
   qrNumbers: { type: [String], default: [] },
   readAt: Date
 }, { timestamps: true });
 engineerNotificationSchema.index({ engineer: 1, readAt: 1, createdAt: -1 });
+engineerNotificationSchema.index({ engineer: 1, installationRequest: 1 }, { unique: true, partialFilterExpression: { installationRequest: { $exists: true } } });
 export const EngineerNotification = model('EngineerNotification', engineerNotificationSchema);

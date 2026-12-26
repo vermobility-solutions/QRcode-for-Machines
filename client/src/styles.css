@@ -88,6 +88,9 @@ h1, h2, h3 { letter-spacing: -.035em; }
 .public-intro h1 { margin: 11px 0; font: 800 clamp(31px, 8vw, 43px)/1.08 Manrope, sans-serif; }
 .public-intro h1 em, .qr-explainer h2 em { color: #386081; font-style: normal; }
 .public-intro p { color: var(--muted); font-size: 12px; }
+.engineer-installation-intro { margin-block: 14px 10px; }
+.engineer-installation-intro > :is(.eyebrow, h1) { display: none; }
+.engineer-installation-intro p { margin: 0; font-size: 12px; line-height: 1.5; }
 .public-card { padding: 24px 27px; background: #fff; border: 1px solid #e6e9ec; border-radius: 14px; box-shadow: 0 9px 30px #172b3c08; }
 .public-card.center { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .public-card.center .muted { max-width: 350px; }

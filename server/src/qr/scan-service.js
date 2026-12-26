@@ -19,7 +19,7 @@ export async function verifiedMachineSession(payload, enrollment = false) {
   }
   if (enrollment) {
     const installation = await Installation.findOne({ machine: machine._id });
-    if (machine.status !== 'installed' || !installation || (!machine.salesCustomer && !matchesPhoneHash({ mobile: installation.customerMobile, ownerMobile: installation.serviceReport?.ownerMobile, managerMobile: installation.serviceReport?.managerMobile }, payload.phoneHash))) throw scanError('This verification no longer matches the installation.', 403);
+    if (machine.status !== 'installed' || !installation || (!machine.salesCustomer && !matchesPhoneHash({ mobile: installation.customerMobile, ownerMobile: installation.serviceReport?.ownerMobile, managerMobile: installation.serviceReport?.managerMobile, userMobile: installation.serviceReport?.mechanicMobile }, payload.phoneHash))) throw scanError('This verification no longer matches the installation.', 403);
     return { machine, installation };
   }
   const customer = await Customer.findOne({ machine: machine._id, deletedAt: null });

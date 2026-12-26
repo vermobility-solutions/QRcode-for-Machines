@@ -48,12 +48,14 @@
 }
 
 .sidebar .nav-link.active {
+  position: relative;
   color: #ffffff;
   background: linear-gradient(100deg, #1682ca 0%, #0b5f9f 100%);
   border-color: #2595d8;
   box-shadow: inset 4px 0 #ff9a3d, 0 8px 18px #04182738;
   font-weight: 800;
 }
+.sidebar .nav-link>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:18px}
 
 .sidebar .nav-link.active svg {
   color: #ffffff;
@@ -687,4 +689,9 @@ body:has(.staff-shell-login),
   .login-footer {
     font-size: 12px;
   }
+}
+
+.staff-shell-login .engineer-ticket-card { margin-top: 48px !important; }
+@media (max-width: 760px) {
+  .staff-shell-login .engineer-ticket-card { margin-top: 52px !important; }
 }

@@ -15,10 +15,6 @@ export async function request(path, options = {}) {
     throw new Error('Unable to connect. Check your connection and try again.');
   }
   const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : response;
-  if (response.status === 423 && /^[a-z\d]+$/i.test(data.installationRequired || '')) {
-    const target = '/m/' + data.installationRequired + '/engineer';
-    if (window.location.pathname !== target) window.location.replace(target);
-  }
   if (response.status === 401 && usesStaffSession && /^\/(admin|hr)(\/|$)/.test(location.pathname) && localStorage.getItem('nexus-token') === token) {
     localStorage.removeItem('nexus-token');
     localStorage.removeItem('nexus-user');

@@ -40,6 +40,14 @@ const router = Router();
 const publicLink = () => companyQrUrl();
 const tokenFor = (payload, expiresIn = '8h') => jwt.sign(payload, config.jwtSecret, { expiresIn });
 const cleanCode = () => randomBytes(8).toString('hex').toUpperCase();
+async function updateEngineerCustomerContacts(Model, filter, fields) {
+  const customer = await Model.findOne(filter);
+  if (!customer) return false;
+  const retainedContacts = (customer.contacts || []).filter(contact => !['owner', 'manager', 'operator'].includes(contact.role));
+  customer.set({ ...fields, contacts: [...retainedContacts, ...fields.contacts] });
+  await customer.save();
+  return true;
+}
 const searchRegex = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 const engineerMobileVariants = (value) => {
   const digits = String(value).replace(/\D/g, '');
@@ -233,8 +241,6 @@ router.post('/engineer/installation/start', authenticate, allowRoles('engineer')
     machine.installationStatus = 'In progress';
     await machine.save();
   }
-  const engineer = await Engineer.findOneAndUpdate({ _id: req.user.id, active: true, $or: [{ pendingInstallation: null }, { pendingInstallation: code }] }, { $set: { pendingInstallation: code } }, { new: true });
-  if (!engineer) return res.status(409).json({ message: 'Finish your pending installation first.' });
   res.json({ machineCode: code });
 }));
 router.post('/machines/generate', authenticate, allowRoles('admin'), [body('quantity').isInt({ min: 1, max: 500 }), validate], asyncHandler(async (req, res) => {
@@ -327,6 +333,10 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   const linkedCustomer = machine.salesCustomer ? await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null }) : machine.registeredCustomer ? await Customer.findOne({ _id: machine.registeredCustomer, deletedAt: null }) : null;
   if ((machine.salesCustomer || machine.registeredCustomer) && !linkedCustomer) return res.status(409).json({ message: 'The customer linked to this order is no longer active. Contact admin.' });
   const engineerSubmission = req.user.role === 'engineer';
+  const existingInstallationCustomer = engineerSubmission && !machine.salesCustomer && !machine.registeredCustomer
+    ? await Customer.findOne({ machine: machine._id })
+    : null;
+  if (existingInstallationCustomer?.deletedAt) return res.status(409).json({ message: 'The customer record linked to this machine is no longer active. Contact admin.' });
   if (engineerSubmission && (await accessFor(req.user))['installation.submit'] !== 'edit') return res.status(403).json({ message: 'Installation submission is disabled for this account.' });
   const certificateRequired = engineerSubmission && Boolean(assignedEngineer);
   const certificate = certificateRequired || req.body.certificate !== undefined ? commissioningCertificate(req.body.certificate) : null;
@@ -395,6 +405,48 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
     order.status = order.installationStatus;
     await order.save();
   }
+  if (engineerSubmission) {
+    const managerSameAsOwner = req.body.managerSameAsOwner === true;
+    const contactFields = {
+      ownerName: req.body.ownerName,
+      ownerMobile: phoneKey(req.body.ownerMobile),
+      managerSameAsOwner,
+      managerName: managerSameAsOwner ? req.body.ownerName : req.body.managerName,
+      managerMobile: phoneKey(managerSameAsOwner ? req.body.ownerMobile : req.body.managerMobile),
+      userName: req.body.mechanicName,
+      userMobile: phoneKey(req.body.mechanicMobile),
+      contacts: [
+        { name: req.body.ownerName, role: 'owner', mobile: phoneKey(req.body.ownerMobile) },
+        { name: managerSameAsOwner ? req.body.ownerName : req.body.managerName, role: 'manager', mobile: phoneKey(managerSameAsOwner ? req.body.ownerMobile : req.body.managerMobile) },
+        { name: req.body.mechanicName, role: 'operator', mobile: phoneKey(req.body.mechanicMobile) }
+      ]
+    };
+    if (machine.salesCustomer) {
+      if (!await updateEngineerCustomerContacts(SalesCustomer, { _id: machine.salesCustomer, deletedAt: null }, contactFields)) {
+        return res.status(409).json({ message: 'The customer linked to this installation is no longer active. Contact admin.' });
+      }
+    } else if (linkedCustomer || existingInstallationCustomer) {
+      if (!await updateEngineerCustomerContacts(Customer, { _id: (linkedCustomer || existingInstallationCustomer)._id, deletedAt: null }, contactFields)) {
+        return res.status(409).json({ message: 'The customer linked to this installation is no longer active. Contact admin.' });
+      }
+    } else {
+      await Customer.create({
+        machine: machine._id,
+        name: installation.customerName,
+        mobile: phoneKey(installation.customerMobile),
+        serialNumber: installation.serialNumber,
+        model: installation.model,
+        productType: installation.productType,
+        address: installation.siteAddress,
+        location: installation.location,
+        state: req.body.state,
+        district: req.body.district,
+        city: req.body.city,
+        pinCode: req.body.pinCode,
+        ...contactFields
+      });
+    }
+  }
   if (linkedCustomer && req.user.role !== 'engineer') {
     const CustomerModel = machine.salesCustomer ? SalesCustomer : Customer;
     await CustomerModel.findOneAndUpdate({ _id: linkedCustomer._id, deletedAt: null }, { $set: { address: installation.siteAddress, location: installation.location, state: req.body.state, district: req.body.district, city: req.body.city, pinCode: req.body.pinCode } }, { runValidators: true });
@@ -453,11 +505,26 @@ router.post('/customers/register', authenticate, allowRoles('machine-enrollment'
   if (installation && installation.serialNumber !== req.body.serialNumber) return res.status(422).json({ message: 'Serial number does not match the installation record.' });
   const crmCustomers = await SalesCustomer.find({ deletedAt: null }).select('_id mobile ownerMobile managerMobile userMobile contacts');
   const matchingCrmCustomers = crmCustomers.filter(customer => matchesPhone(customer, req.body.mobile));
-  const customer = await Customer.create({
+  const customerData = {
     machine: machine._id, name: req.body.name.trim(), mobile: phoneKey(req.body.mobile),
     serialNumber: req.body.serialNumber, model: req.body.model || machine.model, productType: req.body.productType || machine.productType,
-    location: installation?.location, email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer
-  });
+    location: installation?.location, email: req.body.email, address: req.body.address, purchaseDate: req.body.purchaseDate || undefined, dealer: req.body.dealer,
+    ...(installation?.serviceReport ? {
+      ownerName: installation.serviceReport.ownerName,
+      ownerMobile: phoneKey(installation.serviceReport.ownerMobile),
+      managerSameAsOwner: installation.serviceReport.managerSameAsOwner,
+      managerName: installation.serviceReport.managerName,
+      managerMobile: phoneKey(installation.serviceReport.managerMobile),
+      userName: installation.serviceReport.mechanicName,
+      userMobile: phoneKey(installation.serviceReport.mechanicMobile)
+    } : {})
+  };
+  const existingCustomer = await Customer.findOne({ machine: machine._id });
+  if (existingCustomer?.deletedAt) return res.status(409).json({ message: 'The customer record linked to this machine is no longer active. Contact admin.' });
+  const customer = existingCustomer
+    ? await Customer.findOneAndUpdate({ _id: existingCustomer._id, deletedAt: null }, { $set: customerData }, { new: true, runValidators: true })
+    : await Customer.create(customerData);
+  if (!customer) return res.status(409).json({ message: 'The customer record linked to this machine is no longer active. Contact admin.' });
   if (!machine.purchaseDate && customer.purchaseDate) machine.purchaseDate = customer.purchaseDate;
   machine.status = 'registered';
   machine.registeredCustomer = customer._id;

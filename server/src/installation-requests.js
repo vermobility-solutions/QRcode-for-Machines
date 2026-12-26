@@ -5,7 +5,7 @@ import { reverseGeocode } from './customer-location.js';
 import { body, param, query } from 'express-validator';
 import mongoose from 'mongoose';
 import { companyQrUrl } from './company-routes.js';
-import { Engineer, Machine } from './models.js';
+import { Engineer, EngineerNotification, Machine } from './models.js';
 import { allowRoles, asyncHandler, authenticate, validate } from './middleware.js';
 
 const schema = new mongoose.Schema({
@@ -114,15 +114,24 @@ router.post('/installation-requests', submitLimit, [
   res.status(201).json({ reference: installationRequestReference(record._id) });
 }));
 
-router.get('/admin/installation-requests', ...admin, [query('page').optional().isInt({ min: 1, max: 10000 }), validate], asyncHandler(async (req, res) => {
+router.get('/admin/installation-requests', ...admin, [
+  query('page').optional().isInt({ min: 1, max: 10000 }),
+  query('limit').optional().isInt({ min: 1, max: 25 }),
+  query('unassigned').optional().isIn(['true', 'false']),
+  validate
+], asyncHandler(async (req, res) => {
   const page = Number(req.query.page || 1);
+  const limit = Number(req.query.limit || 25);
   const records = await InstallationRequest.find().select('-requestId -submissionKey').sort({ createdAt: -1, _id: -1 }).lean();
   const machines = await Machine.find({ installationRequest: { $in: records.map(record => record._id) } })
     .select('installationRequest machineCode status installationStatus assignedEngineer').populate('assignedEngineer', 'name').lean();
-  const items = queueItems(records, machines);
+  const items = queueItems(records, machines).filter(item =>
+    req.query.unassigned !== 'true' ||
+    item.units.length < item.lines.reduce((total, line) => total + (line.quantity || 1), 0)
+  );
   res.set('Cache-Control', 'private, no-store').json({
     total: items.length,
-    items: items.slice((page - 1) * 25, page * 25)
+    items: items.slice((page - 1) * limit, page * limit)
   });
 }));
 
@@ -136,9 +145,11 @@ router.post('/admin/installation-requests/:id/assign', ...admin, [
   if (!record) return res.status(404).json({ message: 'Installation request not found.' });
   if (!engineer) return res.status(422).json({ message: 'Select an active engineer.' });
   const units = requestLines(record).flatMap(line => Array.from({ length: line.quantity }, () => line));
+  const machineIds = [];
   for (const [index, unit] of units.entries()) {
     // Stable IDs let an interrupted assignment resume without duplicating units.
     const id = index === 0 ? record._id : createHash('sha256').update(String(record._id) + ':' + index).digest('hex').slice(0, 24);
+    machineIds.push(id);
     try {
       await Machine.create({
         _id: id,
@@ -160,6 +171,26 @@ router.post('/admin/installation-requests/:id/assign', ...admin, [
       if (!machine) throw error;
       if (String(machine.assignedEngineer) !== String(engineer._id)) return res.status(409).json({ message: 'Another engineer has already been assigned to this request.' });
     }
+  }
+  const machines = await Machine.find({ _id: { $in: machineIds }, installationRequest: record._id }).select('_id machineCode').lean();
+  const machineCodes = new Map(machines.map(machine => [String(machine._id), machine.machineCode]));
+  const requestReference = installationRequestReference(record._id);
+  const notificationFilter = { engineer: engineer._id, installationRequest: record._id };
+  try {
+    await EngineerNotification.updateOne(notificationFilter, {
+      $setOnInsert: {
+        ...notificationFilter,
+        type: 'installation',
+        requestReference,
+        title: 'Installation assigned',
+        message: `${requestReference} for ${record.customerName} is assigned to you.`,
+        customerName: record.customerName,
+        address: record.address,
+        qrNumbers: machineIds.map(id => machineCodes.get(String(id))).filter(Boolean)
+      }
+    }, { upsert: true });
+  } catch (error) {
+    if (error.code !== 11000 || !await EngineerNotification.exists(notificationFilter)) throw error;
   }
   res.json({ assignedCount: units.length });
 }));

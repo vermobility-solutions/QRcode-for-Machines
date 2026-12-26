@@ -47,36 +47,39 @@ export default function CustomerPortal({ token, account, mobile, setMobile, busy
             <div><h2>Your machines</h2><p>Select a machine group to view its details or request service.</p></div>
             <span className="cp-count">{machines.length}</span>
           </div>
-          {groups.length ? <ul className="cp-machine-groups" aria-label="Machine groups">
-            {groups.map(item => <li key={item.key}>
-              <button type="button" className="cp-machine-group" aria-expanded={item.key === openedGroup} onClick={() => {
-                const opening = item.key !== openedGroup;
-                setOpenedGroup(opening ? item.key : '');
-                setOpenedMachine(opening && item.machines.length === 1 ? String(item.machines[0]._id) : '');
-              }}>
-                <span className="cp-machine-icon"><Package size={22} /></span>
-                <strong>{item.productType}</strong>
-                {item.model && <small>Model {item.model}</small>}
-                <span className="cp-machine-quantity">Quantity {item.machines.length}</span>
-              </button>
-            </li>)}
-          </ul> : <Paper elevation={0} className="cp-empty"><Package size={25}/><h3>No machines linked</h3><p>Contact our team to link your equipment or complete its installation.</p></Paper>}
-          {group?.machines.length > 1 && <label className="field-label cp-unit-select">Select a unit to see its details
-            <select value={machine ? openedMachine : ''} onChange={event => setOpenedMachine(event.target.value)}>
-              <option value="">Choose a unit</option>
-              {group.machines.map((unit, index) => <option key={unit._id} value={String(unit._id)}>
-                Unit {index + 1}{unit.serialNumber ? ' · Serial ' + unit.serialNumber : ''}
-              </option>)}
-            </select>
-          </label>}
-          {machine && <Paper elevation={0} className="cp-machine cp-machine-detail" key={machine._id}>
-            <div className="cp-machine-top"><span className="cp-machine-icon"><Package size={23}/></span><Chip size="small" label={machine.coverageStatus === 'AMC' ? 'AMC' : machine.status === 'installed' ? 'Installed' : 'Registered'} variant="outlined"/></div>
-            <h3>{machine.productType || 'Machine'}</h3>
-            <dl><div><dt>Serial number</dt><dd>{machine.serialNumber || 'Not recorded'}</dd></div><div><dt>Model</dt><dd>{machine.model || 'Not recorded'}</dd></div></dl>
-            <ProductInvoiceDetails machine={machine} />
-            <ResourceLinks id={machine._id} token={token} customer />
-            <Button variant="contained" size="small" endIcon={<ArrowRight size={16}/>} onClick={() => onService(machine)}>Request service</Button>
-          </Paper>}
+          <div className={'cp-machine-browser' + (group ? ' has-selection' : '')}>
+            {groups.length ? <ul className="cp-machine-groups" aria-label="Machine groups">
+              {groups.map(item => <li key={item.key}>
+                <button type="button" className="cp-machine-group" aria-expanded={item.key === openedGroup} onClick={() => {
+                  const opening = item.key !== openedGroup;
+                  setOpenedGroup(opening ? item.key : '');
+                  setOpenedMachine(opening && item.machines.length === 1 ? String(item.machines[0]._id) : '');
+                }}>
+                  <span className="cp-machine-icon"><Package size={22} /></span>
+                  <strong>{item.productType}</strong>
+                  {item.model && <small>Model {item.model}</small>}
+                  <span className="cp-machine-quantity">Quantity {item.machines.length}</span>
+                </button>
+              </li>)}
+            </ul> : <Paper elevation={0} className="cp-empty"><Package size={25}/><h3>No machines linked</h3><p>Contact our team to link your equipment or complete its installation.</p></Paper>}
+            {group?.machines.length > 1 && <label className="field-label cp-unit-select">Select a unit to see its details
+              <select value={machine ? openedMachine : ''} onChange={event => setOpenedMachine(event.target.value)}>
+                <option value="">Choose a unit</option>
+                {group.machines.map((unit, index) => <option key={unit._id} value={String(unit._id)}>
+                  Unit {index + 1}{unit.serialNumber ? ' · Serial ' + unit.serialNumber : ''}
+                </option>)}
+              </select>
+            </label>}
+            {machine && <Paper elevation={0} className="cp-machine cp-machine-detail" key={machine._id}>
+              <div className="cp-machine-top"><span className="cp-machine-icon"><Package size={23}/></span><Chip size="small" label={machine.coverageStatus === 'AMC' ? 'AMC' : machine.status === 'installed' ? 'Installed' : 'Registered'} variant="outlined"/></div>
+              <h3>{machine.productType || 'Machine'}</h3>
+              <dl><div><dt>Serial number</dt><dd>{machine.serialNumber || 'Not recorded'}</dd></div><div><dt>Model</dt><dd>{machine.model || 'Not recorded'}</dd></div></dl>
+              <ProductInvoiceDetails machine={machine} />
+              <ResourceLinks id={machine._id} token={token} customer />
+              <Button variant="contained" size="small" endIcon={<ArrowRight size={16}/>} onClick={() => onService(machine)}>Request service</Button>
+            </Paper>}
+            {group && !machine && <Paper elevation={0} className="cp-empty cp-unit-prompt"><Package size={25}/><h3>Choose a machine unit</h3><p>Select a unit from the list to view its details and request service.</p></Paper>}
+          </div>
         </section>
         <section className="cp-section"><div className="cp-section-heading"><div><h2>Service requests</h2><p>Track assignments, work in progress and completed service.</p></div><span className="cp-live"><span/>Updates every 15 seconds</span></div><Paper elevation={0} className="cp-tickets">{tickets.length ? tickets.map(ticket => <article className="cp-ticket" key={ticket.ticketNumber}><span className="cp-ticket-icon"><Wrench size={18}/></span><div className="cp-ticket-info"><b>{ticket.issueCategory || 'Service request'}</b><small>{ticket.ticketNumber} <span>·</span> {date(ticket.createdAt)}</small>{ticket.assignedEngineer?.name && <small>Engineer: {ticket.assignedEngineer.name}</small>}</div><Chip size="small" label={ticket.status} color={statusColor(ticket.status)}/><Button variant="outlined" size="small" component={Link} to={'/track/' + encodeURIComponent(ticket.ticketNumber)} endIcon={<ArrowRight size={15}/>}>Track request</Button></article>) : <div className="cp-empty"><ClipboardList size={25}/><h3>No service requests</h3><p>Select a machine above to request service.</p></div>}</Paper></section>
       </>}

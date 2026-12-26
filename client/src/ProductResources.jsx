@@ -128,6 +128,7 @@ export function ResourceLinks({ id, token, customer = false, resources: supplied
     } catch (failure) { setError(failure.message); }
   }
   if (!resources && !error) return null;
+  if (resources && !error && !Object.values(resources).some(value => Array.isArray(value) ? value.length : Boolean(value))) return null;
   return <section className="form-stack compact">
     {!customer && resources?.warrantyMonths != null && <small>Catalogue warranty period {resources.warrantyMonths} months</small>}
     {!customer && resources?.manufacturingDate && <small>Manufacturing date {resources.manufacturingDate}</small>}

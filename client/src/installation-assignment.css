@@ -1,9 +1,11 @@
 .engineer-assignment-card{padding:20px;display:grid;gap:12px}
+.engineer-assignment-card.selected{outline:3px solid rgba(20,116,184,.22);border-color:#1474b8}
 .engineer-assignment-card>header{display:flex;align-items:start;justify-content:space-between;gap:12px}
 .engineer-assignment-card h2{margin:5px 0;font-size:20px}
 .engineer-assignment-card>p{margin:0;color:var(--muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .engineer-assignment-product{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px}
 .engineer-assignment-product small{color:var(--muted);font-size:12px}
+.engineer-assignment-meta{display:flex;flex-wrap:wrap;gap:8px 18px;color:var(--muted);font-size:12px}
 .engineer-notifications{position:relative}
 .engineer-notification-trigger{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid #e3e8ec;border-radius:12px;background:#fff;color:#485966}
 .engineer-notification-trigger>span{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 4px;display:grid;place-items:center;border-radius:10px;background:#c43a32;color:#fff;font-size:10px;font-weight:800}

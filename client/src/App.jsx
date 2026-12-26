@@ -349,6 +349,8 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
   if (!authToken) return <PublicShell label="VERIFY QR ACCESS"><div className="public-card machine-card">{error && <div className="alert-error">{error}</div>}<CustomerVerification code={machineCode} legacy onVerified={token => { localStorage.setItem(`machine:${machineCode}`, token); setOwnToken(token); setError(''); }} /></div></PublicShell>;  if (loading || !error && (!machine || machine.machine.machineCode !== machineCode.toUpperCase())) return <PublicShell><div className="public-card center"><PageLoader /></div></PublicShell>;
   if (error) return <PublicShell label="QR CODE HELP"><div className="public-card center"><span className="error-icon"><QrCode size={26} /></span><span className="eyebrow">QR CODE NOT RECOGNIZED</span><h2>We couldn't find this machine</h2><p className="muted">{error}</p>{brand.supportEmail ? <a className="button button-outline" href={`mailto:${brand.supportEmail}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">Check the code or contact your machine supplier.</p>}</div></PublicShell>;
   const { machine: item, installation, customer } = machine;
+  let engineerUser = null;
+  try { engineerUser = JSON.parse(localStorage.getItem('engineer-user')); } catch { engineerUser = null; }
   const portalLabel = engineerPortal ? 'ENGINEER INSTALLATION' : customerPortal ? 'CUSTOMER CARE' : 'MACHINE PORTALS';
   const portalContent = !engineerPortal && staff && machine.details
     ? <ScanDetails data={machine.details} />
@@ -363,16 +365,20 @@ function MachinePage({ engineerPortal = false, customerPortal = false }) {
       : item.status === 'installed'
         ? <RegistrationFlow machine={item} installation={installation} enrollmentToken={ownToken} onRegistered={(registeredCustomer) => { setOwnToken(localStorage.getItem(`machine:${machineCode}`)); setMachine((current) => ({ ...current, machine: { ...current.machine, status: 'registered' }, customer: registeredCustomer })); }} />
         : <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">CUSTOMER CARE</span><strong>Your machine is getting ready</strong></div><p className="muted">Our installation team will finish setting up this machine before customer registration is available.</p>{brand.supportPhone ? <a className="button button-outline button-full" href={`tel:${brand.supportPhone.replace(/\s/g, '')}`}><CircleHelp size={17} /> Contact support</a> : <p className="muted">For help, contact your machine supplier.</p>}</div>;
-  return <PublicShell label={portalLabel} machineView>
+  const machineContent = <>
 
-    <div className="public-intro"><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>{!staff && !engineerPortal ? <>{item.productType || 'Equipment'} · Product no.: <b>{item.serialNumber || 'Not recorded'}</b></> : <>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</>}</p></div>
+    <div className={'public-intro' + (engineerPortal ? ' engineer-installation-intro' : '')}><span className="eyebrow">YOUR EQUIPMENT, CONNECTED</span><h1>Machine care,<br /><em>made simple.</em></h1><p>{!staff && !engineerPortal ? <>{item.productType || 'Equipment'} · Product no.: <b>{item.serialNumber || 'Not recorded'}</b></> : <>Machine <b>{item.machineCode}</b>{item.model ? ` · ${item.model}` : ''}</>}</p></div>
     <div className="public-card machine-card">
-      <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{(staff || engineerPortal) && item.model ? ` · ${item.model}` : ''}</strong></span><StatusPill status={item.status} /></div>
+      <div className="machine-card-head"><span className="machine-icon"><Factory size={20} /></span><span><small>YOUR MACHINE</small><strong>{item.productType || 'Equipment'}{(staff || engineerPortal) && item.model ? ` · ${item.model}` : ''}</strong></span>{item.status !== 'installed' && <StatusPill status={item.status} />}</div>
       {portalContent}
     </div>
     {!engineerPortal && !staff && ownToken && item.status === 'registered' && <div className="public-card machine-card"><CustomerAccount token={ownToken} /></div>}
     <div className="privacy-note"><ShieldCheck size={15} /> Your information is securely shared with our support team.</div>
-  </PublicShell>;
+  </>;
+  if (engineerPortal && staff?.role === 'engineer') {
+    return <FieldAppShell role="engineer" user={engineerUser} active="assignments" onLogout={() => { localStorage.removeItem('engineer-token'); localStorage.removeItem('engineer-user'); navigate('/engineer/login', { replace: true }); }}>{machineContent}</FieldAppShell>;
+  }
+  return <PublicShell label={portalLabel} machineView>{machineContent}</PublicShell>;
 }
 
 function StatusPill({ status }) {
@@ -534,7 +540,7 @@ function EngineerFlow({ machine }) {
   if (stage === 'blocked') return <div className="flow-wrap"><div className="alert-error" role="alert">{error}</div><Link className="button button-outline" to="/engineer/assignments">Back to assigned installations</Link></div>;
   if (stage !== 'verify' && installationMachine.canSubmitInstallation === false) return <div className="flow-wrap"><p className="info-note">Installation submission is disabled for this account.</p><Link to="/engineer/assignments">Back to assigned installations</Link></div>;
   if (done) return <><div className="installation-menu-bar"><EngineerMenu /></div><Success title="Installation complete" text="The machine is installed and ready for customer registration. You can now open other sections from the menu." reference={done} /></>;
-  return <div className="flow-wrap">{token && stage !== 'verify' && <p className="info-note" role="status">Complete and submit this installation to unlock Attendance, Expense claims and My jobs.</p>}<div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
+  return <div className="flow-wrap"><div className="flow-heading"><span className="step-counter">STEP {stage === 'verify' ? '01' : '02'} OF 02</span><strong>{stage === 'verify' ? 'Engineer verification' : 'Installation details'}</strong></div><div className="progress-track"><i style={{ width: `${progress}%` }} /></div>
     {stage === 'details' && typeof installationMachine.extendedWarranty === 'boolean' && <p className="info-note" role="status">{installationMachine.extendedWarranty ? 'Extended warranty applies, as recorded by sales. Check the agreed coverage terms.' : 'Extended warranty does not apply, as recorded by sales.'}</p>}{stage !== 'verify' && linkedCustomer && <section className="installation-customer-summary"><span className="eyebrow">CUSTOMER LINKED TO THIS ORDER</span><h3>{linkedCustomer.name}</h3><p>{linkedCustomer.mobile}</p><p>{linkedCustomer.address}</p></section>}{stage === 'verify' ? <form className="form-stack compact" onSubmit={form.handleSubmit(verify)}>
       <p className="muted">Sign in with the mobile number and password provided by your administrator.</p>
       <label className="field-label">Engineer mobile<input {...form.register('mobile', { required: 'Enter your mobile number.' })} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" /></label>
@@ -575,7 +581,7 @@ function EngineerFlow({ machine }) {
       <div className="field-grid"><label className="field-label">Owner name<input {...form.register('ownerName', { required: true })} /></label><label className="field-label">Owner number<input {...form.register('ownerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <label className="customer-owner-manager-toggle"><input type="checkbox" {...form.register('managerSameAsOwner')} /> Manager is the same as owner</label>
       <div className="field-grid"><label className="field-label">Manager name<input readOnly={managerSameAsOwner} {...form.register('managerName', { required: true })} /></label><label className="field-label">Manager number<input readOnly={managerSameAsOwner} {...form.register('managerMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
-      <div className="field-grid"><label className="field-label">Mechanic name<input {...form.register('mechanicName', { required: true })} /></label><label className="field-label">Mechanic number<input {...form.register('mechanicMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
+      <div className="field-grid"><label className="field-label">Operator name<input {...form.register('mechanicName', { required: true })} /></label><label className="field-label">Operator number<input {...form.register('mechanicMobile', { required: true, pattern: /^\+?[0-9\s-]{10,16}$/ })} inputMode="tel" /></label></div>
       <div className="engineer-location-control"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={captureInstallationLocation}><MapPin size={15} />{busy ? 'Capturing GPS…' : 'Update GPS location'}</button><small>{locationNotice || 'Use the saved customer location, or update it if required.'}</small></div>
       <div className="field-grid"><label className="field-label">Latitude<input {...form.register('latitude', { required: 'Capture or enter latitude.', valueAsNumber: true, min: -90, max: 90 })} type="number" step="any" /></label><label className="field-label">Longitude<input {...form.register('longitude', { required: 'Capture or enter longitude.', valueAsNumber: true, min: -180, max: 180 })} type="number" step="any" /></label></div>
       <div className="field-grid"><label className="field-label">State<input {...form.register('state', { required: 'State is required.' })} /></label><label className="field-label">District<input {...form.register('district', { required: 'District is required.' })} /></label></div>
@@ -661,7 +667,7 @@ function TicketTracker() {
 }
 
 const navGroups = [
-  { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Customers', icon: Users }, { to: '/admin/masters', title: 'Masters', icon: ClipboardList }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
+  { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Party', icon: Users }, { to: '/admin/masters', title: 'Masters', icon: ClipboardList }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
   { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
   { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'Company QR', icon: QrCode }] },
   { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Employee attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
@@ -1107,4 +1113,8 @@ function TeamPage() {
   </div>;
 }
 
-function NotFound() { return <PublicShell label="PAGE NOT FOUND"><div className="public-card center"><span className="error-icon"><CircleHelp size={27} /></span><span className="eyebrow">404 — LOST IN THE WORKSHOP?</span><h2>This page took a wrong turn.</h2><p className="muted">The link may have expired, or the page has moved.</p><a href="/login" className="button button-primary">Back to team portal <ArrowRight size={16} /></a></div></PublicShell>; }
+function NotFound() {
+  const { pathname } = useLocation();
+  if (/^\/start\d+stickers?$/i.test(pathname)) return <Navigate to="/start" replace />;
+  return <PublicShell label="PAGE NOT FOUND"><div className="public-card center"><span className="error-icon"><CircleHelp size={27} /></span><span className="eyebrow">404 — LOST IN THE WORKSHOP?</span><h2>This page took a wrong turn.</h2><p className="muted">The link may have expired, or the page has moved.</p><a href="/login" className="button button-primary">Back to team portal <ArrowRight size={16} /></a></div></PublicShell>;
+}

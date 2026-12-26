@@ -140,7 +140,7 @@ async function resourcesFor(req, product, customer) {
 }
 resourceRouter.get('/:id', authenticate, asyncHandler(async (req, res) => {
  const { product, customer } = await resourceContext(req);
- if (!product) throw fail('Product not found.', 404);
+ if (!product && !customer) throw fail('Product not found.', 404);
  const resources = await resourcesFor(req,product,customer);
  if (!customer && req.user.role !== 'admin') {
    resources.documents = (resources.documents || []).map(({file,name,type,validUntil})=>({name,type,validUntil,documentId: opaqueId(file)}));

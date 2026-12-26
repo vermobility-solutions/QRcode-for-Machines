@@ -62,6 +62,9 @@
 }
 .staff-shell .directory-person > span:first-child { min-width: 0; flex: 1; }
 .staff-shell .directory-count { gap: 10px; flex-wrap: wrap; }
+.staff-shell .customer-directory .directory-count { justify-content: flex-start; gap: 8px; }
+.staff-shell .customer-directory .directory-count > span { flex: 1 0 100%; margin: 0; }
+.staff-shell .customer-directory .directory-count > button { min-height: 36px; padding: 7px 11px; font-size: 11px; line-height: 1.35; }
 .staff-shell .staff-nav-item { min-width: 0; }
 .staff-shell .staff-nav-item b { max-width: 100%; white-space: normal; text-align: center; }
 .staff-shell .finance-columns { grid-template-columns: minmax(0, 1fr); }

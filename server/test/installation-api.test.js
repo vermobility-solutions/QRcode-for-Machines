@@ -15,7 +15,7 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
   const notificationRecipients = config.backOfficeEmails; config.backOfficeEmails = [];
   try {
     await connectMySql(database.uri);
-    const engineer = await Engineer.create({ name: 'Installer', mobile: '9000000071', pendingInstallation: 'INSTALLSELFIE001' });
+    const engineer = await Engineer.create({ name: 'Installer', mobile: '9000000071' });
     const customer = await SalesCustomer.create({ name: 'Workshop', mobile: '9000000072', address: 'Workshop road Thane', ownerName: 'Owner', ownerMobile: '9000000073', managerSameAsOwner: true, state: 'Maharashtra', district: 'Thane', city: 'Thane', pinCode: '400615', location: { latitude: 19.25, longitude: 72.95 } });
     const machine = await Machine.create({ machineCode: 'INSTALLSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id });
     const app = express(); app.use(express.json()); app.use(router); app.use((e, _req, res, _next) => res.status(e.status || 500).json({ message: e.message }));
@@ -26,15 +26,11 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     const call = async (path, body, auth = authorization) => { const r = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: auth }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: r.status, data: await r.json() }; };
     const otherEngineer = await Engineer.create({ name: 'Other installer', mobile: '9000000099' });
     const reassigned = await Machine.create({ machineCode: 'REASSIGNED001', assignedEngineer: otherEngineer._id });
-    await Engineer.updateOne({ _id: engineer._id }, { $set: { pendingInstallation: reassigned.machineCode } });
     const rejected = await call('/machines/lookup/' + reassigned.machineCode);
     assert.equal(rejected.status, 403);
     assert.equal(rejected.data.code, 'INSTALLATION_ASSIGNED_ELSEWHERE');
-    assert.equal((await Engineer.findById(engineer._id)).pendingInstallation, undefined, 'a reassigned installation must not lock the previous engineer out');
     assert.equal((await call('/machines/lookup/' + machine.machineCode)).status, 200, 'the engineer can access their own work');
-    await Engineer.updateOne({ _id: engineer._id }, { $set: { pendingInstallation: 'DELETEDMACHINE' } });
     const lookup = await call('/machines/lookup/' + machine.machineCode); assert.equal(lookup.status, 200); assert.equal(lookup.data.linkedCustomer.ownerMobile, '9000000073'); assert.equal(lookup.data.linkedCustomer.managerSameAsOwner, true);
-    assert.equal((await Engineer.findById(engineer._id)).pendingInstallation, undefined, 'a deleted machine must not lock the engineer out');
     assert.equal(lookup.data.machine.certificateRequired, true);
     assert.equal(lookup.data.linkedCustomer.location.latitude, 19.25);
     assert.equal(lookup.data.linkedCustomer.location.longitude, 72.95);
@@ -42,7 +38,6 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     assert.equal(lookup.data.linkedCustomer.district, 'Thane');
     assert.equal(lookup.data.linkedCustomer.city, 'Thane');
     assert.equal(lookup.data.linkedCustomer.pinCode, '400615');
-    await Engineer.updateOne({ _id: engineer._id }, { $set: { pendingInstallation: machine.machineCode } });
     const photo = { filename: 'a'.repeat(32) + '.jpg', url: '/uploads/' + 'a'.repeat(32) + '.jpg' };
     const signature = [[[0.1, 0.2], [0.7, 0.5]]];
     const certificate = { certificateDate: '2026-12-03', commissioningTime: '14:30', phase: '1', supplyVoltage: '230', neutralEarthVoltage: '0', upsInstalled: 'yes', trainingGiven: 'yes', faqExplained: 'no', customerSigner: 'Customer signer', engineerSignature: signature, customerSignature: signature };
@@ -50,7 +45,6 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     assert.equal((await call('/installations', { ...body, location: undefined })).status, 422);
     assert.equal((await call('/installations', { ...body, attendancePhoto: { filename: 'invalid' } })).status, 422);
     const optionalMachine = await Machine.create({ machineCode: 'OPTIONALSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id, extendedWarranty: true });
-    await Engineer.updateOne({ _id: engineer._id }, { $unset: { pendingInstallation: 1 } });
     const optionalResult = await call('/installations', { ...body, machineCode: optionalMachine.machineCode, serialNumber: 'SERIAL-OPTIONAL', attendancePhoto: undefined, trainingRecipientName: undefined, trainingRecipientMobile: undefined, certificate: { ...certificate, trainingGiven: 'no' } });
     assert.equal(optionalResult.status, 201, optionalResult.data.message);
     const salesWarrantyInstallation = await Installation.findOne({ machine: optionalMachine._id });

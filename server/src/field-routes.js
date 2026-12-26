@@ -10,7 +10,7 @@ import { machineWarranty } from './machine-warranty.js';
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import jwt from 'jsonwebtoken';
-import { User, Engineer, Customer, Installation, Ticket } from './models.js';
+import { User, Engineer, Customer, Installation, Ticket, Machine } from './models.js';
 import { SalesCustomer, Quotation, SalesOrder } from './sales-models.js';
 import { CustomerVisit } from './customer-visit-model.js';
 import { phoneKey } from './qr/scan-service.js';
@@ -211,8 +211,20 @@ router.post('/field/customers', [...customerValidators(), validate], asyncHandle
 }));
 router.get('/field/customers', asyncHandler(async (_req, res) => {
   const [crm, registered] = await Promise.all([SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }), Customer.find({ deletedAt: null }).select('machinePhoto competitorBrands contacts category subCategory gstin shippingAddress contactPerson userName userMobile openingBalance openingBalanceDate grade name mobile email address city state district pinCode ownerName ownerMobile managerSameAsOwner managerName managerMobile location geoLocation locationSource geocodingStatus machine serialNumber model productType __v lastEditedBy lastEditedAt').sort({ createdAt: -1 })]);
-  const crmMobiles = new Set(crm.map(customer => phoneKey(customer.mobile)));
-  res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...registered.filter(customer => !crmMobiles.has(phoneKey(customer.mobile))).map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
+  const crmIdsByMobile = new Map();
+  for (const customer of crm) {
+    const mobile = phoneKey(customer.mobile);
+    if (!crmIdsByMobile.has(mobile)) crmIdsByMobile.set(mobile, new Set());
+    crmIdsByMobile.get(mobile).add(String(customer._id));
+  }
+  const machines = await Machine.find({ _id: { $in: registered.map(customer => customer.machine).filter(Boolean) } }).select('salesCustomer').lean();
+  const machinesById = new Map(machines.map(machine => [String(machine._id), machine]));
+  const visibleRegistered = registered.filter(customer => {
+    const matchingCrmIds = crmIdsByMobile.get(phoneKey(customer.mobile));
+    const linkedMachine = machinesById.get(String(customer.machine));
+    return !matchingCrmIds || !linkedMachine?.salesCustomer || !matchingCrmIds.has(String(linkedMachine.salesCustomer));
+  });
+  res.json({ items: [...crm.map(c => ({ ...c.toJSON(), recordType: 'crm' })), ...visibleRegistered.map(c => ({ ...c.toJSON(), version: c.__v || 0, recordType: 'registered' }))] });
 }));
 const identity = [param('type').isIn(['crm', 'registered']), param('id').isMongoId(), validate];
 router.get('/field/customers/:type/:id', identity, asyncHandler(async(req,res)=>{

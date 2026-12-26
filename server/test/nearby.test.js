@@ -81,10 +81,9 @@ test('nearby uses both geo indexes, decrypts CRM, orders by distance, excludes d
       for (const actor of [admin, sales, engineer]) {
         const located = await api(actor, '/field/location/reverse?latitude=19&longitude=73'); assert.equal(located.status, 200); assert.equal(located.data.state, 'Maharashtra'); assert.equal(located.data.district, 'Thane'); assert.equal(located.data.pinCode, '400615');
       }
-      await Machine.create({ machineCode: 'GPSPENDING001' }); engineer.pendingInstallation = 'GPSPENDING001'; await engineer.save();
+      await Machine.create({ machineCode: 'GPSPENDING001', assignedEngineer: engineer._id });
       assert.equal((await api(engineer, '/field/location/reverse?latitude=19&longitude=73')).status, 200);
-      assert.equal((await api(engineer, '/field/session')).status, 423);
-      engineer.pendingInstallation = undefined; await engineer.save();
+      assert.equal((await api(engineer, '/field/session')).status, 200, 'pending installations do not block other engineer work');
     } finally { globalThis.fetch = originalFetch; }
     assert.equal((await api(sales, '/field/location/reverse?latitude=91&longitude=73')).status, 422);
     assert.equal((await api({ id: sales.id, role: 'sales' }, '/field/location/reverse')).status, 422);
