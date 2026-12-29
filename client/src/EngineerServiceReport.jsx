@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, FileText } from 'lucide-react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
 import { Signature } from './CommissioningCertificate.jsx';
-import { uploadImage } from './api.js';
+import { uploadImage, downloadFile } from './api.js';
+import { uploadResource } from './ProductResources.jsx';
 import ServiceReportTemplate from './ServiceReportTemplate.jsx';
 import { captureLocation } from './location.js';
 
@@ -19,6 +20,7 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
   const [editing, setEditing] = useState(!report);
   const [signing, setSigning] = useState('');
   const [stamp, setStamp] = useState(null);
+  const [hardcopyFile, setHardcopyFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [visitLocation, setVisitLocation] = useState(ticket.serviceReport?.location || null);
@@ -59,12 +61,17 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
       setError('Choose a JPEG, PNG or WebP stamp image up to 5 MB.');
       return;
     }
+    if (hardcopyFile && (!['image/jpeg', 'image/png', 'image/webp'].includes(hardcopyFile.type) || hardcopyFile.size > 10 * 1024 * 1024)) {
+      setError('Choose a JPEG, PNG or WebP service report hardcopy up to 10 MB.');
+      return;
+    }
     setSaving(true);
     try {
       const stampImage = stamp ? await uploadImage(stamp, token) : report?.template?.stamp;
+      const uploadedHardcopy = hardcopyFile ? await uploadResource(hardcopyFile, '/uploads/warranty-proof', token) : null;
       const { diagnosis, workDone, partsUsed, followUp, ...template } = values;
-      const saved = await onSubmit({ diagnosis, workDone, partsUsed, followUp: outcome === 'Resolved' ? '' : followUp, outcome, ...(visitLocation ? { latitude: visitLocation.latitude, longitude: visitLocation.longitude } : {}), template: { ...template, stamp: stampImage } });
-      if (saved) { setStamp(null); setEditing(false); }
+      const saved = await onSubmit({ diagnosis, workDone, partsUsed, followUp: outcome === 'Resolved' ? '' : followUp, outcome, hardcopy: uploadedHardcopy?.file || report?.hardcopy, ...(visitLocation ? { latitude: visitLocation.latitude, longitude: visitLocation.longitude } : {}), template: { ...template, stamp: stampImage } });
+      if (saved) { setHardcopyFile(null); setStamp(null); setEditing(false); }
     } catch (exception) { setError(exception.message); }
     finally { setSaving(false); }
   }
@@ -73,12 +80,13 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
     <div className="engineer-report-heading"><Check size={17}/><b>Service report saved</b></div>
     <small>{new Date(report.submittedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (IST)</small>
     {report.template ? <ServiceReportTemplate values={{ ...report.template, diagnosis: report.diagnosis, workDone: report.workDone }} readOnly stampUrl={report.template.stamp?.url} /> : <p className="engineer-report-text">{report.reportText}</p>}
-    <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => setEditing(true)}>Update report</button>
+    <div className="sales-actions"><button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => setEditing(true)}>Update report</button>{report.hardcopy && <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/product-resources/service-report-hardcopy/' + ticket._id, 'service-report-hardcopy.' + report.hardcopy.split('.').pop(), { headers: { Authorization: 'Bearer ' + token } }).catch(error => setError(error.message))}>Download hardcopy</button>}</div>
   </section></details>;
 
   return <details className="commissioning-disclosure service-report-disclosure"><summary>Service Report</summary><form className="engineer-service-report" onSubmit={submit}>
     <div className="info-note engineer-visit-location"><span>{visitLocation ? `Visit check-in GPS captured (${visitLocation.latitude.toFixed(5)}, ${visitLocation.longitude.toFixed(5)}).` : 'Capture your location at the customer visit. Service pricing was set when the ticket was assigned.'}</span><button type="button" className="button button-outline button-sm" disabled={locating || busy || saving} onClick={async () => { setLocating(true); setError(''); try { setVisitLocation(await captureLocation()); } catch (exception) { setError(exception.message); } finally { setLocating(false); } }}>{locating ? 'Getting location…' : visitLocation ? 'Refresh visit location' : 'Capture visit location'}</button></div>
     <ServiceReportTemplate values={values} onChange={change} stampUrl={report?.template?.stamp?.url} onSign={setSigning} onStamp={setStamp} />
+    <label className="field-label upload-label"><span><FileText size={17} /> Service report hardcopy <span className="optional">OPTIONAL</span></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setHardcopyFile(event.target.files?.[0] || null)} /> <small>Upload a photo or scan of the completed service report, up to 10 MB.</small></label>
     <Dialog open={Boolean(signing)} onClose={() => setSigning('')} fullWidth maxWidth="sm">
       <DialogTitle>{signing === 'customerSignature' ? 'Customer signature' : 'Service engineer signature'}</DialogTitle>
       <DialogContent><Signature label="Sign here" value={values[signing]} onChange={value => change(signing, value)} /></DialogContent>

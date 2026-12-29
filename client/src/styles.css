@@ -387,6 +387,7 @@ body { background: radial-gradient(circle at 90% -10%, #eaf5ff 0, transparent 32
 @media (max-width: 720px) { .staff-shell-login { height: auto; min-height: 100dvh; overflow: visible; } .staff-shell-login .staff-main { height: auto; min-height: calc(100dvh - 69px); padding: 26px 14px 40px; overflow: visible; } .staff-shell-login .staff-welcome h1 { font-size: 30px; } .staff-shell-login .engineer-ticket-card { padding: 22px 18px; border-radius: 20px; } }
 .overview-page, .data-page { max-width: 1400px; margin: 0 auto; }
 .management-dashboard { display: grid; max-width: 1400px; gap: 16px; margin: 0 auto; }
+.management-action-row { display: flex; flex-wrap: wrap; gap: 10px; }
 .management-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .management-page-heading h1 { margin: 7px 0 5px; font: 800 27px Manrope, sans-serif; }
 .management-page-heading p { margin: 0; color: #878e93; font-size: 11px; }

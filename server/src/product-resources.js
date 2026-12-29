@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import { z } from 'zod';
 import { Product } from './sales-models.js';
-import { Installation, Machine } from './models.js';
+import { Installation, Machine, Ticket } from './models.js';
 import { authenticate, allowRoles, asyncHandler } from './middleware.js';
 import { serviceTicketSession } from './ticket-products.js';
 import { uploadDirectory } from './storage.js';
@@ -63,6 +63,15 @@ resourceRouter.get('/installation-certificate/:id', authenticate, allowRoles('ad
   const file = record?.commissioningCertificate?.hardcopy;
   if (!file || !proofPattern.test(file)) throw fail('Certificate hardcopy not found.', 404);
   res.set('Cache-Control', 'private, no-store').attachment('commissioning-certificate.' + file.split('.').at(-1)).sendFile(resolve(privateDirectory, file), error => { if (error) next(error); });
+}));
+resourceRouter.get('/service-report-hardcopy/:id', authenticate, allowRoles('admin', 'service', 'engineer'), asyncHandler(async (req, res, next) => {
+  if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw fail('Invalid ticket.', 404);
+  const ticket = await Ticket.findById(req.params.id).select('assignedEngineer +serviceReport').lean();
+  if (!ticket?.serviceReport) throw fail('Service report not found.', 404);
+  if (req.user.role === 'engineer' && String(ticket.assignedEngineer) !== String(req.user.id)) throw fail('You do not have access to this report.', 403);
+  const file = ticket.serviceReport.hardcopy;
+  if (!file || !proofPattern.test(file)) throw fail('Service report hardcopy not found.', 404);
+  res.set('Cache-Control', 'private, no-store').attachment('service-report-hardcopy.' + file.split('.').at(-1)).sendFile(resolve(privateDirectory, file), error => { if (error) next(error); });
 }));
 const ticketVideoPattern = /^[a-f0-9]{24}-[a-f0-9-]{36}\.(mp4|webm)$/;
 export const ticketVideoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1, fields: 0 } }).single('file');

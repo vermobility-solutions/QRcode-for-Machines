@@ -3,6 +3,8 @@ import printStyles from './commissioning-certificate.css?inline';
 
 import brandingStyles from './report-branding.css?inline';
 
+import serviceReportStyles from './service-report-template.css?inline';
+
 export async function printCertificate(paper) {
   const frame = document.createElement('iframe');
   frame.title = 'Printable commissioning certificate';
@@ -21,6 +23,37 @@ export async function printCertificate(paper) {
       const value = doc.createElement('span');
       value.className = 'commissioning-print-value';
       value.textContent = source.tagName === 'SELECT' && source.value ? source.selectedOptions[0].textContent : source.value;
+      control.replaceWith(value);
+    });
+    copy.querySelectorAll('button').forEach(button => button.remove());
+    doc.body.append(copy);
+    await Promise.all([...copy.querySelectorAll('img')].map(img => img.decode().catch(() => {})));
+    frame.contentWindow.print();
+  } finally {
+    frame.remove();
+  }
+}
+
+export async function printServiceReport(paper) {
+  if (!paper) return;
+  const frame = document.createElement('iframe');
+  frame.title = 'Printable service report';
+  frame.className = 'commissioning-print-frame';
+  document.body.append(frame);
+  try {
+    const doc = frame.contentDocument;
+    doc.title = 'Service Report';
+    const style = doc.createElement('style');
+    style.textContent = serviceReportStyles + brandingStyles + '\n@page { size: A4; margin: 10mm; } body { margin: 0; font: 10pt Arial, sans-serif; } .service-report-sheet { border: 0; border-radius: 0; } .service-report-sheet > h2 { font-size: 14pt; padding: 6px; } .service-report-cell { padding: 6px; } .service-report-fields { gap: 6px; }';
+    doc.head.append(style);
+    const copy = doc.importNode(paper, true);
+    const controls = paper.querySelectorAll('input, select, textarea');
+    copy.querySelectorAll('input, select, textarea').forEach((control, index) => {
+      const source = controls[index];
+      const value = doc.createElement('span');
+      value.className = 'commissioning-print-value';
+      if (source?.type === 'checkbox') value.textContent = source.checked ? '☑' : '☐';
+      else value.textContent = source?.tagName === 'SELECT' && source.value ? source.selectedOptions[0].textContent : (source?.value || '');
       control.replaceWith(value);
     });
     copy.querySelectorAll('button').forEach(button => button.remove());

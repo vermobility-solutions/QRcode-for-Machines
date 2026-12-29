@@ -407,6 +407,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('attendancePhoto.url').if(body('attendancePhoto').exists()).isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('invoiceCopy.filename').optional().isString().matches(/^[a-f0-9]{32}\.pdf$/),
   body('invoiceCopy.url').optional().isString().matches(/^\/uploads\/[a-f0-9]{32}\.pdf$/),
+  body('hardcopy').optional().isString().matches(/^[a-f0-9]{24}-[a-f0-9-]{36}\.(jpg|png|webp)$/),
   body('engineerRemark').if((_value, { req }) => req.user.role === 'engineer' || Boolean(req.body.engineerRemark)).isString().withMessage('Enter installation remarks.').bail().trim().notEmpty().withMessage('Enter installation remarks.').isLength({ max: 2000 }),
   body('installationDate').optional().isISO8601({ strict: true }),
   body('extendedWarranty').optional().custom(value => typeof value === 'boolean').withMessage('Choose Yes or No for extended warranty.'),
@@ -415,6 +416,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   validate
 ], asyncHandler(async (req, res) => {
   const machine = await Machine.findOne({ machineCode: req.body.machineCode.toUpperCase() });
+  if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (!machine) return res.status(404).json({ message: 'Machine not found.' });
   if (typeof machine.extendedWarranty !== 'boolean' && req.user.role === 'engineer' && typeof req.body.extendedWarranty !== 'boolean') return res.status(422).json({ message: 'Choose Yes or No for extended warranty.' });
   const warrantyFromSales = typeof machine.extendedWarranty === 'boolean';
@@ -831,6 +833,7 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
   body().custom((_value, { req }) => { if ((req.body.latitude != null) !== (req.body.longitude != null)) throw new Error('Provide both coordinates together.'); return true; }),
   body('attendancePhoto.filename').if(body('attendancePhoto').exists()).isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('attendancePhoto.url').if(body('attendancePhoto').exists()).isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
+  body('hardcopy').optional().isString().matches(/^[a-f0-9]{24}-[a-f0-9-]{36}\.(jpg|png|webp)$/),
   validate
 ], asyncHandler(async (req, res) => {
   const engineer = await Engineer.findOne({ _id: req.user.id, active: true }).select('name').lean();
@@ -847,6 +850,7 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
   ]);
   const saved = installation?.serviceReport || {};
   const input = { ...req.body };
+  if (input.hardcopy) await installationProof(req.user, input.hardcopy, 'Upload a valid service report hardcopy.');
   let template;
   if (input.template !== undefined) {
     const parsed = serviceReportTemplate.safeParse(input.template);
@@ -871,7 +875,7 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
     siteAddress: ticket.serviceAddress || customer?.address || installation?.siteAddress, location,
     template,
     diagnosis: input.diagnosis, workDone: input.workDone, partsUsed: input.partsUsed, followUp: input.followUp, outcome: input.outcome,
-    reportText, attendancePhoto: input.attendancePhoto, submittedAt: new Date()
+    reportText, attendancePhoto: input.attendancePhoto, hardcopy: input.hardcopy, submittedAt: new Date()
   };
   ticket.warrantyStatus = warrantyStatus;
   if (visitLocation) ticket.serviceReport.location = visitLocation;

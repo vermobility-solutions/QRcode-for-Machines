@@ -31,6 +31,7 @@ const serviceReportSchema = new Schema({
   installationPhoto: photoSchema,
   attendancePhoto: { type: photoSchema, required: true },
   invoiceCopy: photoSchema,
+  hardcopy: { type: String },
   engineerRemark: { type: String, maxlength: 2000 },
   reportText: { type: String, required: true, maxlength: 5000 },
   submittedAt: { type: Date, default: Date.now }

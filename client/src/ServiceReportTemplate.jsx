@@ -1,8 +1,11 @@
 import { Signature } from './CommissioningCertificate.jsx';
 import { ReportFooter, ReportLetterhead } from './ReportBranding.jsx';
+import { printServiceReport } from './CertificateTools.jsx';
+import { useRef } from 'react';
 import './service-report-template.css';
 
 export default function ServiceReportTemplate({ values, onChange, readOnly = false, stampUrl, onSign, onStamp }) {
+  const paper = useRef(null);
   function field(key, label, { type = 'text', maxLength = 120, fixed = false, required = false } = {}) {
     const props = {
       value: values[key] ?? '', readOnly: fixed || readOnly, required: required && !readOnly, maxLength,
@@ -33,7 +36,7 @@ export default function ServiceReportTemplate({ values, onChange, readOnly = fal
     </div>;
   }
 
-  return <section className="service-report-sheet" aria-label="Ve R Mobility Service Report">
+  return <>{readOnly && <button type="button" className="button button-outline button-sm commissioning-print" onClick={() => printServiceReport(paper.current)}>Print service report</button>}<section ref={paper} className="service-report-sheet" aria-label="Ve R Mobility Service Report">
     <ReportLetterhead />
     <h2>SERVICE REPORT</h2>
 
@@ -90,5 +93,5 @@ export default function ServiceReportTemplate({ values, onChange, readOnly = fal
     </div>
 
     <ReportFooter />
-  </section>;
+  </section></>;
 }
