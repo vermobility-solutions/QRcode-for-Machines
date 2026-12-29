@@ -6,7 +6,7 @@ import ProductImport from './ProductImport.jsx';
 import { uploadImage } from './api.js';
 import './product-master.css';
 const today = () => new Date().toLocaleDateString('en-CA');
-const blank = () => ({ category:'', subCategory:'', name: '', make: '', model: '', itemType: 'product', hsn: '', itemCode: '', specifications: '', unit: 'NOS', secondaryUnit: '', conversionFactor: 1, price: 0, salePrice: 0, salePriceIncludesTax: false, mrp: 0, discount: 0, discountType: 'percentage', wholesalePrice: 0, wholesalePriceIncludesTax: false, minWholesaleQty: 0, purchasePrice: 0, purchasePriceIncludesTax: false, tax: 18, stock: 0, stockValuePrice: 0, stockAsOf: today(), minStock: 0, stockLocation: '', batch: '', image: null });
+const blank = () => ({ category:'', subCategory:'', name: '', make: '', model: '', itemType: 'product', hsn: '', itemCode: '', specifications: '', unit: 'NOS', secondaryUnit: '', conversionFactor: 1, price: 0, salePrice: 0, salePriceIncludesTax: false, mrp: 0, discount: 0, discountType: 'percentage', wholesalePrice: 0, wholesalePriceIncludesTax: false, minWholesaleQty: 0, purchasePrice: 0, purchasePriceIncludesTax: false, serviceChargeSlabs: { upto200: 0, upto500: 0, over500: 0 }, calibrationChargeSlabs: { upto200: 0, upto500: 0, over500: 0 }, amcChargeSlabs: { upto200: 0, upto500: 0, over500: 0 }, calibrationCharge: 0, amcCharge: 0, serviceChargeTax: 18, tax: 18, stock: 0, stockValuePrice: 0, stockAsOf: today(), minStock: 0, stockLocation: '', batch: '', image: null });
 const money = n => Number(n || 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 export default function ProductMaster({ products, request, onSaved, admin }) {
   const [form, setForm] = useState(null); const [tab, setTab] = useState('pricing'); const [units, setUnits] = useState(false); const [search, setSearch] = useState(''); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false); const [image, setImage] = useState(null); const editor = useRef(null);
@@ -15,8 +15,16 @@ export default function ProductMaster({ products, request, onSaved, admin }) {
   const [categories,setCategories]=useState([]),[categoryError,setCategoryError]=useState(''),[categoryLoading,setCategoryLoading]=useState(true);
   async function loadCategories(){setCategoryLoading(true);setCategoryError('');try{setCategories((await request('/product-categories')).items);}catch(e){setCategoryError(e.message);}finally{setCategoryLoading(false);}}
   useEffect(()=>{loadCategories();},[]);
-  const change = (key, value) => setForm(current => ({ ...current, [key]: value }));
-  function edit(product) { setForm(product ? { ...blank(), ...product, salePrice: product.salePrice ?? product.price } : blank()); setImage(null); setError(''); setNotice(''); setTab('pricing'); setUnits(false); requestAnimationFrame(() => editor.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }
+  const change = (key, value) => setForm(current => {
+    const next = { ...current, [key]: value };
+    if (key === 'name' && !current._id && Object.values(current.serviceChargeSlabs || {}).every(amount => Number(amount) === 0)) {
+      const name = String(value).toLowerCase();
+      if (name.includes('wheel aligner')) next.serviceChargeSlabs = { upto200: 5500, upto500: 7500, over500: 0 };
+      else if (name.includes('wheel balancer')) next.serviceChargeSlabs = { upto200: 3500, upto500: 0, over500: 0 };
+    }
+    return next;
+  });
+  function edit(product) { const next = product ? { ...blank(), ...product, salePrice: product.salePrice ?? product.price } : blank(); if (product && !product.serviceChargeSlabs) { if (product.name?.toLowerCase().includes('wheel aligner')) next.serviceChargeSlabs = { upto200: 5500, upto500: 7500, over500: 0 }; else if (product.name?.toLowerCase().includes('wheel balancer')) next.serviceChargeSlabs = { upto200: 3500, upto500: 0, over500: 0 }; } if (product) { const calibration = Number(product.calibrationCharge || 0), amc = Number(product.amcCharge || 0); if (!product.calibrationChargeSlabs) next.calibrationChargeSlabs = { upto200: calibration, upto500: calibration, over500: calibration }; if (!product.amcChargeSlabs) next.amcChargeSlabs = { upto200: amc, upto500: amc, over500: amc }; } setForm(next); setImage(null); setError(''); setNotice(''); setTab('pricing'); setUnits(false); requestAnimationFrame(() => editor.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })); }
   const field = (key, label, type = 'text', options = {}) => <label className="field-label" key={key}>{label}<input type={type} value={form[key] ?? ''} min={type === 'number' ? 0 : undefined} step={type === 'number' ? (['stock', 'minStock', 'minWholesaleQty'].includes(key) ? 1 : 'any') : undefined} {...options} onChange={e => change(key, type === 'number' ? e.target.value : e.target.value)} /></label>;
   function priceField(key, label, taxKey) {
     return <div className="pm-pricing-split">
@@ -30,6 +38,14 @@ export default function ProductMaster({ products, request, onSaved, admin }) {
       </label>
     </div>;
   }
+  const slabInputs = (key, label) => <div className="pm-slab-group">
+    <b className="pm-slab-title">{label}</b>
+    <div className="pm-pricing-pair">
+      <label className="field-label">0–200 km (INR)<input type="number" min="0" step="0.01" value={form[key]?.upto200 ?? 0} onChange={e => change(key, { ...form[key], upto200: e.target.value })} /></label>
+      <label className="field-label">Over 200–500 km (INR)<input type="number" min="0" step="0.01" value={form[key]?.upto500 ?? 0} onChange={e => change(key, { ...form[key], upto500: e.target.value })} /></label>
+    </div>
+    <label className="field-label">&gt;500 km (INR)<input type="number" min="0" step="0.01" value={form[key]?.over500 ?? 0} onChange={e => change(key, { ...form[key], over500: e.target.value })} /></label>
+  </div>;
   async function save(e) {
     e.preventDefault(); if (resourceUpload) return; const again = e.nativeEvent.submitter?.value === 'new'; setBusy(true); setError(''); setNotice('');
     try {
@@ -41,17 +57,17 @@ export default function ProductMaster({ products, request, onSaved, admin }) {
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   const filtered = products.filter(p => [p.name, p.make, p.model, p.itemCode, p.hsn].join(' ').toLowerCase().includes(search.toLowerCase()));
-  return <section className="product-master"><div className="pm-heading"><div><span className="eyebrow">CATALOGUE & INVENTORY</span><h2>Product master</h2><p className="muted">Items, services, pricing and stock in one place.</p></div>{admin && <button className="button button-primary button-sm" onClick={() => edit()}><Plus size={17} /> Add item</button>}</div>
-    {admin && <ProductImport onImported={onSaved} />}{notice && <p className="info-note" role="status">{notice}</p>}
+  return <section className="product-master"><div className="pm-heading"><h2>Product master</h2>{admin && <div className="pm-heading-actions"><ProductImport onImported={onSaved} /><button className="button button-primary button-sm" onClick={() => edit()}><Plus size={17} /> Add item</button></div>}</div>
+    {notice && <p className="info-note" role="status">{notice}</p>}
     {form && <form ref={editor} className="panel pm-editor" onSubmit={save}><header className="pm-editor-header"><h3>{form._id ? 'Edit item' : 'Add item'}</h3><div className="pm-type" role="group" aria-label="Item type">{['product', 'service'].map(type => <button key={type} type="button" aria-pressed={form.itemType === type} disabled={busy || Boolean(form._id)} className={form.itemType === type ? 'active' : ''} onClick={() => { change('itemType', type); if (type === 'service') setTab('pricing'); }}>{type === 'product' ? 'Product' : 'Service'}</button>)}</div><button type="button" className="icon-button" disabled={busy} aria-label="Close item editor" onClick={() => setForm(null)}><X size={20} /></button></header>
-      <fieldset disabled={busy} className="pm-fields"><div className="pm-details"><div className="pm-grid">{field('name', 'Item name *', 'text', { required: true, maxLength: 200 })}<CustomerCategoryFields items={categories} customer={form} loading={categoryLoading} error={categoryError} onRetry={loadCategories} onChange={values=>setForm(current=>({...current,...values}))}/>{field('hsn', form.itemType === 'service' ? 'SAC code' : 'Item HSN', 'text', { pattern: '[0-9]{0,8}', maxLength: 8 })}<div className="field-label">Unit<button type="button" className="button button-outline button-sm" onClick={() => setUnits(!units)}>Edit unit</button><small>1 {form.unit}{form.secondaryUnit ? ` = ${form.conversionFactor} ${form.secondaryUnit}` : ''}</small></div><label className="field-label">Description<textarea rows="2" maxLength="4000" value={form.specifications} onChange={e => change('specifications', e.target.value)} /></label><label className="field-label">Item code<div className="pm-code-input"><input aria-label="Item code" value={form.itemCode} maxLength="80" onChange={e => change('itemCode', e.target.value)} /><button className="button button-outline button-sm" type="button" aria-label="Assign item code automatically" onClick={() => change('itemCode', 'ITEM-' + crypto.randomUUID().slice(0, 8).toUpperCase())}><Sparkles size={14} aria-hidden="true" />Assign code</button></div></label>{field('make', 'Make / brand')}{field('model', 'Model')}</div><div className="pm-image">{image ? <span>{image.name}</span> : form.image?.url ? <img src={form.image.url} alt={form.name || 'Item'} /> : <Camera size={28} />}<label className="button button-outline button-sm">{form.image?.url || image ? 'Change image' : 'Add item image'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setImage(e.target.files?.[0] || null)} /></label>{(form.image?.url || image) && <button type="button" className="pm-text-button" onClick={() => { setImage(null); change('image', null); }}>Remove image</button>}</div></div>
+      <fieldset disabled={busy} className="pm-fields"><div className="pm-details"><div className="pm-grid">{field('name', 'Item name *', 'text', { required: true, maxLength: 200 })}<CustomerCategoryFields items={categories} customer={form} loading={categoryLoading} error={categoryError} onRetry={loadCategories} onChange={values=>setForm(current=>({...current,...values}))} includePartyType={false}/>{field('hsn', form.itemType === 'service' ? 'SAC code' : 'Item HSN', 'text', { pattern: '[0-9]{0,8}', maxLength: 8 })}<div className="field-label">Unit<button type="button" className="button button-outline button-sm" onClick={() => setUnits(!units)}>Edit unit</button><small>1 {form.unit}{form.secondaryUnit ? ` = ${form.conversionFactor} ${form.secondaryUnit}` : ''}</small></div><label className="field-label">Description<textarea rows="2" maxLength="4000" value={form.specifications} onChange={e => change('specifications', e.target.value)} /></label><label className="field-label">Item code<div className="pm-code-input"><input aria-label="Item code" value={form.itemCode} maxLength="80" onChange={e => change('itemCode', e.target.value)} /><button className="button button-outline button-sm" type="button" aria-label="Assign item code automatically" onClick={() => change('itemCode', 'ITEM-' + crypto.randomUUID().slice(0, 8).toUpperCase())}><Sparkles size={14} aria-hidden="true" />Assign code</button></div></label>{field('make', 'Make / brand')}{field('model', 'Model')}</div><div className="pm-image">{image ? <span>{image.name}</span> : form.image?.url ? <img src={form.image.url} alt={form.name || 'Item'} /> : <Camera size={28} />}<label className="button button-outline button-sm">{form.image?.url || image ? 'Change image' : 'Add item image'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => setImage(e.target.files?.[0] || null)} /></label>{(form.image?.url || image) && <button type="button" className="pm-text-button" onClick={() => { setImage(null); change('image', null); }}>Remove image</button>}</div></div>
       {form.itemType === 'product' && <ResourceEditor key={form._id || 'new-' + editorRevision} productId={form._id} form={form} change={change} onUploadState={setResourceUpload} />}
       {units && <div className="pm-unit-editor pm-grid">{field('unit', 'Primary unit *', 'text', { required: true, maxLength: 30 })}{field('secondaryUnit', 'Secondary unit', 'text', { maxLength: 30 })}{field('conversionFactor', 'Secondary units per primary unit', 'number', { min: 0.000001, required: true })}<p className="muted">Prices and stock use the primary unit.</p></div>}
       <div className="pm-tabs" role="tablist" aria-label="Item settings"><button type="button" role="tab" aria-selected={tab === 'pricing'} aria-controls="pm-pricing" onClick={() => setTab('pricing')}>Pricing</button>{form.itemType === 'product' && <button type="button" role="tab" aria-selected={tab === 'stock'} aria-controls="pm-stock" onClick={() => setTab('stock')}>Stock</button>}</div>
       <div id="pm-pricing" role="tabpanel" hidden={tab !== 'pricing'}>
         <div className="pm-pricing-cards">
           <section className="pm-pricing-card">
-            <h4>Retail pricing</h4>
+            <h4>List pricing</h4>
             {priceField('salePrice', 'Sale price (INR) *', 'salePriceIncludesTax')}
             <div className="pm-pricing-pair">
               {field('discount', 'Discount on sale price', 'number')}
@@ -59,13 +75,20 @@ export default function ProductMaster({ products, request, onSaved, admin }) {
             </div>
           </section>
           <section className="pm-pricing-card">
-            <h4>Wholesale pricing</h4>
-            {priceField('wholesalePrice', 'Wholesale price (INR)', 'wholesalePriceIncludesTax')}
-            {field('minWholesaleQty', `Minimum wholesale quantity (${form.unit})`, 'number')}
+            <h4>Dealer pricing</h4>
+            {priceField('wholesalePrice', 'Dealer price (INR)', 'wholesalePriceIncludesTax')}
+            {field('minWholesaleQty', `Minimum dealer quantity (${form.unit})`, 'number')}
           </section>
           <section className="pm-pricing-card">
             <h4>Purchase pricing</h4>
             {priceField('purchasePrice', 'Purchase price (INR)', 'purchasePriceIncludesTax')}
+          </section>
+          <section className="pm-pricing-card pm-service-charges">
+            <h4>Service charges · round trip from Thane</h4>
+            {slabInputs('serviceChargeSlabs', 'Service call charge (INR)')}
+            {slabInputs('calibrationChargeSlabs', 'Calibration charge (INR)')}
+            {slabInputs('amcChargeSlabs', 'AMC annual charge (INR)')}
+            <small>18% GST is added to service, calibration and AMC charges. Each charge depends on the round-trip distance from Thane.</small>
           </section>
           <section className="pm-pricing-card">
             <h4>MRP and GST</h4>

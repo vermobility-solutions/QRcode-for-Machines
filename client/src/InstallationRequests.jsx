@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Paper } from '@mui/material';
+import { ChevronDown, Search } from 'lucide-react';
 import { request } from './api.js';
 import { createRequestId } from './request-id.js';
 
@@ -93,6 +94,13 @@ export function NewInstallationRequest({ location, gpsError, locating, onGps }) 
   </Paper>;
 }
 
+function installationRequestStatus(item) {
+  const total = item.lines.reduce((sum, line) => sum + line.quantity, 0);
+  const assigned = item.units.length;
+  const installed = item.units.filter(unit => unit.status !== 'generated').length;
+  return installed === total ? 'Installed' : !assigned ? 'Awaiting assignment' : assigned < total ? 'Partially assigned' : installed || item.units.some(unit => unit.installationStatus === 'In progress') ? 'In progress' : 'Assigned';
+}
+
 function InstallationRequestCard({ item, engineers, onAssign }) {
   const [engineer, setEngineer] = useState('');
   const [error, setError] = useState('');
@@ -101,7 +109,7 @@ function InstallationRequestCard({ item, engineers, onAssign }) {
   const assigned = item.units.length;
   const installed = item.units.filter(unit => unit.status !== 'generated').length;
   const assignedEngineer = item.units[0]?.assignedEngineer;
-  const status = installed === total ? 'Installed' : !assigned ? 'Awaiting assignment' : assigned < total ? 'Partially assigned' : installed || item.units.some(unit => unit.installationStatus === 'In progress') ? 'In progress' : 'Assigned';
+  const status = installationRequestStatus(item);
 
   async function assign(event) {
     event.preventDefault();
@@ -112,28 +120,40 @@ function InstallationRequestCard({ item, engineers, onAssign }) {
   }
 
   return <article className="panel">
-    <div className="field-section-heading"><div><h3>{item.lines.length === 1 ? item.lines[0].productType : total + ' machines'}</h3><small className="muted">{item.reference}</small></div><span className="role-pill">{status}</span></div>
-    <p><strong>{item.customerName}</strong> · <a href={'tel:' + item.mobile}>{item.mobile}</a></p>
-    <p>{item.address}</p>
-    {item.location?.latitude != null && item.location?.longitude != null && <a href={'https://www.google.com/maps?q=' + item.location.latitude + ',' + item.location.longitude} target="_blank" rel="noreferrer">View GPS location</a>}
-    <ul>{item.lines.map((line, index) => <li key={index}>{line.productType}{line.model ? ' · ' + line.model : ''} · Quantity {line.quantity}{line.serialNumber ? ' · Serial ' + line.serialNumber : ''}</li>)}</ul>
-    {item.invoiceNumber && <p className="muted">Invoice {item.invoiceNumber}</p>}
-    <small className="muted">Received {new Date(item.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}</small>
-    {assigned > 0 && <><p><strong>Engineer</strong> {assignedEngineer?.name || 'Unavailable'} · {installed} of {total} installed</p><details><summary>Machine codes</summary><ul>{item.units.map(unit => <li key={unit._id}>{unit.machineCode}</li>)}</ul></details></>}
-    {assigned < total && (
-      <form className="order-assignment" onSubmit={assign}>
-        <label className="field-label">Installation engineer
-          <div className="order-assignment-controls">
-            <select required value={assignedEngineer?._id || engineer} onChange={event => setEngineer(event.target.value)} disabled={busy || Boolean(assignedEngineer) || !engineers.length}>
-              <option value="">{engineers.length ? 'Choose engineer' : 'No active engineers'}</option>
-              {engineers.map(person => <option key={person._id} value={person._id}>{person.name}</option>)}
-            </select>
-            <button className="button button-primary button-sm" disabled={(!engineer && !assignedEngineer) || busy}>{busy ? 'Assigning…' : 'Assign engineer'}</button>
-          </div>
-        </label>
-        {error && <Alert severity="error">{error}</Alert>}
-      </form>
-    )}
+    <details className="ops-card-disclosure">
+      <summary>
+        <div>
+          <h3 style={{ margin: 0 }}>{item.lines.length === 1 ? item.lines[0].productType : total + ' machines'} · {item.customerName}</h3>
+          <small className="muted">{item.reference} · Received {new Date(item.createdAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}{assignedEngineer?.name ? ` · ${assignedEngineer.name}` : ''}</small>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="role-pill">{status}</span>
+          <ChevronDown size={16} aria-hidden="true" />
+        </div>
+      </summary>
+      <div className="ops-card-disclosure-body">
+        <p><strong>{item.customerName}</strong> · <a href={'tel:' + item.mobile}>{item.mobile}</a></p>
+        <p>{item.address}</p>
+        {item.location?.latitude != null && item.location?.longitude != null && <a href={'https://www.google.com/maps?q=' + item.location.latitude + ',' + item.location.longitude} target="_blank" rel="noreferrer">View GPS location</a>}
+        <ul>{item.lines.map((line, index) => <li key={index}>{line.productType}{line.model ? ' · ' + line.model : ''} · Quantity {line.quantity}{line.serialNumber ? ' · Serial ' + line.serialNumber : ''}</li>)}</ul>
+        {item.invoiceNumber && <p className="muted">Invoice {item.invoiceNumber}</p>}
+        {assigned > 0 && <><p><strong>Engineer</strong> {assignedEngineer?.name || 'Unavailable'} · {installed} of {total} installed</p><details><summary>Machine codes</summary><ul>{item.units.map(unit => <li key={unit._id}>{unit.machineCode}</li>)}</ul></details></>}
+        {assigned < total && (
+          <form className="order-assignment" onSubmit={assign}>
+            <label className="field-label">Installation engineer
+              <div className="order-assignment-controls">
+                <select required value={assignedEngineer?._id || engineer} onChange={event => setEngineer(event.target.value)} disabled={busy || Boolean(assignedEngineer) || !engineers.length}>
+                  <option value="">{engineers.length ? 'Choose engineer' : 'No active engineers'}</option>
+                  {engineers.map(person => <option key={person._id} value={person._id}>{person.name}</option>)}
+                </select>
+                <button className="button button-primary button-sm" disabled={(!engineer && !assignedEngineer) || busy}>{busy ? 'Assigning…' : 'Assign engineer'}</button>
+              </div>
+            </label>
+            {error && <Alert severity="error">{error}</Alert>}
+          </form>
+        )}
+      </div>
+    </details>
   </article>;
 }
 
@@ -142,6 +162,8 @@ export function InstallationRequestsAdmin() {
   const [engineers, setEngineers] = useState([]);
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -166,13 +188,35 @@ export function InstallationRequestsAdmin() {
     setRevision(value => value + 1);
   }
 
+  const queryText = search.trim().toLowerCase();
+  const visibleItems = (data?.items || []).filter(item => {
+    if (statusFilter && installationRequestStatus(item) !== statusFilter) return false;
+    if (!queryText) return true;
+    return [item.reference, item.customerName, item.mobile, item.address, item.invoiceNumber, ...item.lines.flatMap(l => [l.productType, l.model, l.serialNumber]), item.units[0]?.assignedEngineer?.name]
+      .filter(Boolean).join(' ').toLowerCase().includes(queryText);
+  });
+
   return <section className="form-stack">
     <div className="field-section-heading"><div><h2>Customer installation requests</h2><p className="muted">Assign an engineer to a machine submitted through the customer portal.</p></div><button type="button" className="button button-outline button-sm" onClick={() => setRevision(value => value + 1)}>Refresh</button></div>
+    <div className="ops-filter-bar">
+      <div className="ops-filter-pills" role="tablist" aria-label="Filter installation requests">
+        {['', 'Awaiting assignment', 'Partially assigned', 'Assigned', 'In progress', 'Installed'].map(value => (
+          <button key={value || 'all'} type="button" role="tab" aria-selected={statusFilter === value} className={'ops-filter-pill' + (statusFilter === value ? ' active' : '')} onClick={() => setStatusFilter(value)}>{value || 'All'}</button>
+        ))}
+      </div>
+      <div className="ops-filter-controls">
+        <label className="ops-search-input">
+          <Search size={14} aria-hidden="true" />
+          <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search reference, customer, machine…" aria-label="Search installation requests" />
+        </label>
+      </div>
+    </div>
     {error && <Alert severity="error">{error}</Alert>}
     {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
     {!data && !error && <p role="status">Loading installation requests…</p>}
     {data && !data.total && <p className="muted">No customer installation requests yet.</p>}
-    {data?.items.map(item => <InstallationRequestCard key={item._id} item={item} engineers={engineers} onAssign={assign} />)}
+    {data && data.total > 0 && !visibleItems.length && <p className="muted">No installation requests match your search or filter.</p>}
+    {visibleItems.map(item => <InstallationRequestCard key={item._id} item={item} engineers={engineers} onAssign={assign} />)}
     {data && data.total > 25 && <div className="field-section-heading">
       <button type="button" className="button button-outline button-sm" disabled={page === 1} onClick={() => { setData(null); setPage(page - 1); }}>Previous</button>
       <span>Page {page}</span>

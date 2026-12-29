@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { productResourceFields } from './product-resources.js';
 const amount = z.coerce.number().finite().min(0).max(100000000);
 const optionalText = z.string().trim().max(4000).optional();
+const chargeSlabs = z.object({ upto200: amount.default(0), upto500: amount.default(0), over500: amount.default(0) });
 export const productInput = z.object({
   ...productResourceFields,
   name: z.string().trim().min(1).max(200), category: z.string().trim().optional(), subCategory: z.string().trim().optional(), make: z.string().trim().max(200).default(''), model: z.string().trim().max(200).default(''),
@@ -9,6 +10,10 @@ export const productInput = z.object({
   specifications: optionalText, unit: z.string().trim().min(1).max(30).default('NOS'), secondaryUnit: z.string().trim().max(30).default(''), conversionFactor: z.coerce.number().positive().max(1000000).default(1),
   price: amount, salePrice: amount.optional(), salePriceIncludesTax: z.boolean().default(false), mrp: amount.default(0), discount: amount.default(0), discountType: z.enum(['percentage', 'amount']).default('percentage'),
   wholesalePrice: amount.default(0), wholesalePriceIncludesTax: z.boolean().default(false), minWholesaleQty: z.coerce.number().int().min(0).default(0), purchasePrice: amount.default(0), purchasePriceIncludesTax: z.boolean().default(false),
+  serviceChargeSlabs: chargeSlabs.default({}),
+  calibrationChargeSlabs: chargeSlabs.default({}),
+  amcChargeSlabs: chargeSlabs.default({}),
+  calibrationCharge: amount.default(0), amcCharge: amount.default(0), serviceChargeTax: z.coerce.number().refine(value => value === 18, 'Service charges must use 18% GST.').default(18),
   tax: z.coerce.number().min(0).max(100).default(18), stock: z.coerce.number().int().min(0).max(1000000), stockValuePrice: amount.default(0), stockAsOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), minStock: z.coerce.number().int().min(0).default(0), stockLocation: z.string().trim().max(300).default(''), batch: z.string().trim().max(100).default(''),
   image: z.object({ filename: z.string().regex(/^[a-f0-9]{32}\.(jpg|png|webp)$/), url: z.string().regex(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/) }).nullable().optional()
 }).superRefine((v, ctx) => {
@@ -19,6 +24,13 @@ export function productData(body) {
   const parsed = productInput.safeParse(body);
   if (!parsed.success) throw Object.assign(new Error(parsed.error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(' ')), { status: 422 });
   const data = parsed.data;
+  if (body.serviceChargeSlabs === undefined) {
+    const name = data.name.toLowerCase();
+    if (name.includes('wheel aligner')) data.serviceChargeSlabs = { upto200: 5500, upto500: 7500, over500: 0 };
+    else if (name.includes('wheel balancer')) data.serviceChargeSlabs = { upto200: 3500, upto500: 0, over500: 0 };
+  }
+  if (body.calibrationChargeSlabs === undefined && data.calibrationCharge > 0) data.calibrationChargeSlabs = { upto200: data.calibrationCharge, upto500: data.calibrationCharge, over500: data.calibrationCharge };
+  if (body.amcChargeSlabs === undefined && data.amcCharge > 0) data.amcChargeSlabs = { upto200: data.amcCharge, upto500: data.amcCharge, over500: data.amcCharge };
   data.salePrice = data.salePrice ?? data.price;
   data.price = data.salePriceIncludesTax ? Math.round(data.salePrice / (1 + data.tax / 100) * 10000) / 10000 : data.salePrice;
   if (data.itemType === 'service') { data.stock = 0; data.minStock = 0; }

@@ -40,7 +40,7 @@ export default function AttendanceControls({ token, admin = false }) {
     const handle = e => { if (e.key === 'Escape') { setSelected(null); setCorrection(null); } if (e.key === 'Tab') { const list = controls(), first = list[0], last = list.at(-1); if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } } };
     document.addEventListener('keydown', handle); return () => { document.removeEventListener('keydown', handle); previous?.focus(); };
   }, [!!selected, !!correction]);
-  async function run(fn) { setBusy(true); setError(''); setNotice(''); try { await fn(); await load(); setNotice('Saved successfully.'); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function run(fn) { setBusy(true); setError(''); setNotice(''); try { await fn(); await load(); setNotice('Saved successfully.'); window.setTimeout(() => setNotice(''), 3000); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   async function refreshAttendance() { setBusy(true); setError(''); setNotice(''); try { await load(); } catch(e) { setError(e.message); } finally { setBusy(false); } }
   const save = (path, body, method = 'POST') => call(path, { method, body: JSON.stringify(body) });
   const current = context?.openRecord || data.items.find(i => i.punchInAt && !i.punchOutAt);

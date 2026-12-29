@@ -4,6 +4,7 @@ import { InstallationRequestsAdmin } from './InstallationRequests.jsx';
 import ProductInvoiceDetails from './customer/ProductWarranty.jsx';
 import { CommissioningCertificate, newCertificate, SavedCommissioningCertificate } from './CommissioningCertificate.jsx';
 import { InstallationLists, ResourceLinks, uploadResource } from './ProductResources.jsx';
+import './engineer-dashboard.css';
 import EngineerServiceReport from './EngineerServiceReport.jsx';
 import { loadTrackedTicket } from './ticket-tracking.js';
 import MobileAdminNav from './components/MobileAdminNav.jsx';
@@ -16,6 +17,8 @@ import { Dialog, DialogTitle, DialogContent, DialogActions, Button as MuiButton 
 import CustomerVisitReport from './CustomerVisitReport.jsx';
 import ServiceReports, { ServiceReportDetails } from './ServiceReports.jsx';
 import { BusinessDashboard, ServiceDashboard } from './BusinessDashboard.jsx';
+import EngineerRevenueDashboard from './EngineerRevenueDashboard.jsx';
+import ServiceRevenueDashboard from './ServiceRevenueDashboard.jsx';
 import Masters from './Masters.jsx';
 import CompanyEntry, { CompanyQr } from './CompanyEntry.jsx';
 import CustomerCategories from './CustomerCategories.jsx';
@@ -39,7 +42,7 @@ import FieldPortal, { SalesLogin } from './FieldPortal.jsx';
 import SalesWorkspace from './SalesWorkspace.jsx';
 import { lazy, Suspense, useEffect } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Activity, ArrowDownLeft, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Camera, Check, ChevronDown, CircleHelp, ClipboardList, Download, Factory, FileSpreadsheet, FileText, Gauge, LifeBuoy, LoaderCircle, LogOut, MapPin, Menu, Moon, Plus, QrCode, Search, ShieldCheck, Smartphone, Trash2, Users, Wrench, X } from 'lucide-react';
+import { Activity, ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, BadgeCheck, Bell, Camera, Check, ChevronDown, CircleHelp, ClipboardList, Download, Factory, FileSpreadsheet, FileText, Gauge, LifeBuoy, LoaderCircle, LogOut, MapPin, Menu, Moon, Plus, QrCode, Search, ShieldCheck, Smartphone, Trash2, Users, Wallet, Wrench, X } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -91,7 +94,8 @@ export default function App() {
     <Route path="/m/:machineCode" element={<MachinePage />} />
     <Route path="/m/:machineCode/customer" element={<MachinePage customerPortal />} />
     <Route path="/m/:machineCode/engineer" element={<MachinePage engineerPortal />} />
-    <Route path="/engineer" element={<EngineerTicketPortal />} />
+    <Route path="/engineer/service" element={<EngineerTicketPortal key="engineer-service" view="service" />} />
+    <Route path="/engineer" element={<EngineerTicketPortal key="engineer-dashboard" view="dashboard" />} />
     <Route path="/engineer/login" element={<EngineerTicketPortal key="engineer-login" requireSignIn />} />
     <Route path="/engineer/:machineCode" element={<MachinePage engineerPortal />} />
     <Route path="/track/:ticketNumber" element={<TicketTracker />} />
@@ -181,7 +185,8 @@ function Login() {
   </main>;
 }
 
-function EngineerTicketPortal({ requireSignIn = false }) {
+function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
+  const isServicePage = view === 'service';
   const selectedServiceTicket = new URLSearchParams(useLocation().search).get('ticket');
   const navigate = useNavigate(); const returnTo = safeReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
   const [mobile, setMobile] = useState('');
@@ -195,6 +200,13 @@ function EngineerTicketPortal({ requireSignIn = false }) {
   const verifiedEngineer = Boolean(token && verifiedToken === token);
   const [tickets, setTickets] = useState([]);
   const [notes, setNotes] = useState({});
+  const [serviceDropdownOpen, setServiceDropdownOpen] = useState(false);
+  const [serviceFilter, setServiceFilter] = useState('all');
+  const [serviceWarranty, setServiceWarranty] = useState('');
+  const [servicePriority, setServicePriority] = useState('');
+  const [serviceSort, setServiceSort] = useState('newest');
+  const [expandedTicketId, setExpandedTicketId] = useState('');
+  const [serviceSearch, setServiceSearch] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -230,8 +242,17 @@ function EngineerTicketPortal({ requireSignIn = false }) {
     return () => c.abort();
   }, [token, returnTo, navigate]);
   useEffect(() => {
-    if (selectedServiceTicket && tickets.length) document.getElementById('service-ticket-' + selectedServiceTicket)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, [selectedServiceTicket, tickets.length]);
+    if (!selectedServiceTicket) return;
+    if (!isServicePage && verifiedEngineer) {
+      navigate('/engineer/service?ticket=' + encodeURIComponent(selectedServiceTicket), { replace: true });
+      return;
+    }
+    if (isServicePage && tickets.length) {
+      const target = tickets.find(t => t.ticketNumber === selectedServiceTicket);
+      if (target) setExpandedTicketId(target._id);
+      setTimeout(() => document.getElementById('service-ticket-' + selectedServiceTicket)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60);
+    }
+  }, [selectedServiceTicket, tickets.length, isServicePage, verifiedEngineer, navigate]);
   async function signInEngineer(event) {
     event.preventDefault();
     setBusy(true); setError('');
@@ -275,41 +296,340 @@ function EngineerTicketPortal({ requireSignIn = false }) {
     finally { setBusy(false); }
   }
 
+  async function handleServiceQuotation(ticket, action = 'download') {
+    setBusy(true); setError(''); setNotice('');
+    const previewWindow = action === 'preview' ? window.open('about:blank', '_blank') : null;
+    try {
+      let quote = ticket.quotation;
+      if (!quote?._id) {
+        quote = await request(`/tickets/${ticket._id}/quotation`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+        setTickets(current => current.map(item => item._id === ticket._id ? { ...item, quotation: quote } : item));
+      }
+      const response = await request(`/quotations/${quote._id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
+      const blob = await response.blob();
+      const filename = `estimate-${quote.number || ticket.ticketNumber}.pdf`;
+      const file = new File([blob], filename, { type: 'application/pdf' });
+      if (action === 'share' && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: `Service quotation ${quote.number}`, text: `Quotation for ${ticket.ticketNumber}` });
+        setNotice(`Quotation ${quote.number} shared.`);
+      } else {
+        const url = URL.createObjectURL(blob);
+        if (action === 'preview' && previewWindow) {
+          previewWindow.location.href = url;
+          window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+          setNotice(`Quotation ${quote.number} opened in the existing format.`);
+        } else {
+          if (action === 'preview' && !previewWindow) setNotice('Preview was blocked by the browser. The quotation was downloaded instead.');
+          if (action === 'share') setNotice('File sharing is not available in this browser. Download the quotation and share the PDF manually.');
+          const link = document.createElement('a');
+          link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          if (action === 'download') setNotice(`Quotation ${quote.number} downloaded in the existing format.`);
+        }
+      }
+    } catch (exception) { previewWindow?.close(); setError(exception.message); }
+    finally { setBusy(false); }
+  }
+
   function signOut() {
     localStorage.removeItem('engineer-token');
     localStorage.removeItem('engineer-user');
     setToken(''); setEngineer(null); setTickets([]); setPassword(''); setNotice('You have signed out.');
   }
 
-  return <FieldAppShell role="engineer" user={verifiedEngineer ? engineer : null} active="jobs" onLogout={token ? signOut : undefined} hideNavigation={!verifiedEngineer}>
-    <div className="staff-welcome"><span className="eyebrow">{token ? `HELLO, ${engineer?.name?.split(' ')[0]?.toUpperCase() || 'ENGINEER'}` : 'ENGINEER SIGN IN'}</span><h1>{token ? 'Let’s get to work.' : 'Your field workspace.'}</h1><p>{token ? 'Your assigned jobs and expense claims, ready wherever work takes you.' : 'Sign in to manage your service calls and expense claims.'}</p>{token && <div className="staff-job-summary"><span>{tickets.filter(t => !['Resolved', 'Closed'].includes(t.status)).length} active jobs</span><span>{tickets.filter(t => ['Resolved', 'Closed'].includes(t.status)).length} completed</span></div>}</div>
-    <div className="public-card engineer-ticket-card">
-      {!token && <div className="engineer-login-heading"><span className="eyebrow">Team portal</span><span className="login-status"><i /> Secure access</span><h1>Engineer workspace</h1><p>Manage service calls and expense claims from one focused workspace.</p></div>}
-      {!token ? <><nav className="portal-login-links field-login-switch staff-portal-switch" aria-label="Switch portal"><Link to="/sales/login">Salesperson <span>↗</span></Link><Link className="active" to="/engineer/login">Engineer <span>↗</span></Link></nav><form className="form-stack compact" onSubmit={signInEngineer}>
-        <div className="flow-heading"><span className="step-counter">ENGINEER VERIFICATION</span><strong>Sign in to your assignments</strong></div>
-        <label className="field-label">Engineer mobile number<input value={mobile} onChange={(event) => setMobile(event.target.value)} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" required /></label>
-        <label className="field-label">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
-        {error && <div className="alert-error" role="alert">{error}</div>}
-        {notice && <div className="info-note" role="status">{notice}</div>}
-        <button className="button button-primary button-full" disabled={busy || !mobile.trim() || !password}>{busy ? 'Signing in…' : 'Sign in as engineer'} <ArrowRight size={16} /></button>
-      </form><Link className="engineer-admin-link" to="/login">Admin login</Link></> : !verifiedEngineer ? <PageLoader /> : <div className="engineer-ticket-list">
+  const activeTickets = tickets.filter(t => !['Resolved', 'Closed'].includes(t.status));
+  const completedTickets = tickets.filter(t => ['Resolved', 'Closed'].includes(t.status));
+  const oowTickets = tickets.filter(ticket => ticket.warrantyStatus === 'Out-of-Warranty');
+  const searchTerm = serviceSearch.trim().toLowerCase();
+  const hasServiceFilters = Boolean(serviceFilter !== 'all' || serviceWarranty || servicePriority || serviceSearch || serviceSort !== 'newest');
+  const priorityRank = { High: 3, Medium: 2, Low: 1 };
+  const ticketTimeMs = t => new Date(t.createdAt || t.updatedAt || 0).getTime() || 0;
+  const filteredTickets = tickets.filter(ticket => {
+    const isCompleted = ['Resolved', 'Closed'].includes(ticket.status);
+    if (serviceFilter === 'active' && isCompleted) return false;
+    if (serviceFilter === 'completed' && !isCompleted) return false;
+    if (serviceWarranty && ticket.warrantyStatus !== serviceWarranty) return false;
+    if (servicePriority && ticket.priority !== servicePriority) return false;
+    if (!searchTerm) return true;
+    const haystack = [
+      ticket.ticketNumber,
+      ticket.issueCategory,
+      ticket.description,
+      ticket.warrantyStatus,
+      ticket.status,
+      ticket.customer?.name,
+      ticket.customer?.mobile,
+      ticketProductText(ticket, 'productName'),
+      ticketProductText(ticket, 'productNumber'),
+      ticketProductText(ticket, 'model')
+    ].filter(Boolean).join(' ').toLowerCase();
+    return haystack.includes(searchTerm);
+  }).slice().sort((a, b) => {
+    if (serviceSort === 'oldest') return ticketTimeMs(a) - ticketTimeMs(b);
+    if (serviceSort === 'priority') return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0) || ticketTimeMs(b) - ticketTimeMs(a);
+    return ticketTimeMs(b) - ticketTimeMs(a);
+  });
 
-        {error && <div className="alert-error" role="alert">{error}</div>}
-        {notice && <div className="info-note" role="status">{notice}</div>}
-        {!tickets.length ? <div className="empty-state"><ClipboardList size={25} /><b>No assigned requests</b><span>New service calls assigned to you will appear here.</span></div> : tickets.map((ticket) => <article className="engineer-ticket" id={'service-ticket-' + ticket.ticketNumber} key={ticket._id}>
-          <div className="engineer-ticket-meta"><b>{ticket.ticketNumber}</b><StatusPill status={ticket.status} /></div>
-          <h3>{ticket.issueCategory}{ticket.priority === 'High' ? ' · High priority' : ''}</h3>
-          <p>{ticket.description}</p>
-          {ticket.hasComplaintVideo && <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/tickets/' + ticket._id + '/video', 'service-complaint', { headers: { Authorization: 'Bearer ' + token } }).catch(error => setError(error.message))}>Download complaint video</button>}
-          <div className="engineer-ticket-machine"><b>{ticketProductText(ticket, 'productName')}</b><span>Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</span><span>Customer: {ticket.customer?.name || '—'} · {ticket.customer?.mobile || '—'}</span></div>
-          {ticket.status !== 'Resolved' && ticket.status !== 'Closed' ? <>
-            {ticket.status !== 'In Progress' && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => updateStatus(ticket, 'In Progress')}>Start work</button>}
-            <EngineerServiceReport key={ticket._id} ticket={ticket} token={token} busy={busy} onSubmit={values => submitServiceReport(ticket, values)} />
-          </> : ticket.serviceReport && <ServiceReportDetails report={ticket.serviceReport} />}
+  if (!token) {
+    return <FieldAppShell role="engineer" user={null} active="jobs" hideNavigation>
+      <div className="staff-welcome"><span className="eyebrow">ENGINEER SIGN IN</span><h1>Your field workspace.</h1><p>Sign in to manage your service calls and expense claims.</p></div>
+      <div className="public-card engineer-ticket-card">
+        <div className="engineer-login-heading"><span className="eyebrow">Team portal</span><span className="login-status"><i /> Secure access</span><h1>Engineer workspace</h1><p>Manage service calls and expense claims from one focused workspace.</p></div>
+        <nav className="portal-login-links field-login-switch staff-portal-switch" aria-label="Switch portal"><Link to="/sales/login">Salesperson <span>↗</span></Link><Link className="active" to="/engineer/login">Engineer <span>↗</span></Link></nav>
+        <form className="form-stack compact" onSubmit={signInEngineer}>
+          <div className="flow-heading"><span className="step-counter">ENGINEER VERIFICATION</span><strong>Sign in to your assignments</strong></div>
+          <label className="field-label">Engineer mobile number<input value={mobile} onChange={(event) => setMobile(event.target.value)} inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" required /></label>
+          <label className="field-label">Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete="current-password" required /></label>
+          {error && <div className="alert-error" role="alert">{error}</div>}
+          {notice && <div className="info-note" role="status">{notice}</div>}
+          <button className="button button-primary button-full" disabled={busy || !mobile.trim() || !password}>{busy ? 'Signing in…' : 'Sign in as engineer'} <ArrowRight size={16} /></button>
+        </form>
+        <Link className="engineer-admin-link" to="/login">Admin login</Link>
+      </div>
+    </FieldAppShell>;
+  }
 
-        </article>)}
-      </div>}
-    </div>
+  return <FieldAppShell role="engineer" user={verifiedEngineer ? engineer : null} active={isServicePage ? 'service' : 'jobs'} onLogout={signOut} hideNavigation={!verifiedEngineer}>
+    {!verifiedEngineer ? <PageLoader /> : isServicePage ? <>
+      <header className="engineer-service-header">
+        <div>
+          <Link className="engineer-service-back" to="/engineer"><ArrowLeft size={15} /> Back to dashboard</Link>
+          <span className="eyebrow">SERVICE OPERATIONS</span>
+          <h1>Assigned service calls</h1>
+          <p>Review assigned tickets, submit service reports, and track completed visits.</p>
+        </div>
+        <div className="engineer-ticket-badges">
+          <span className="engineer-count-badge active">{activeTickets.length} active</span>
+          <span className="engineer-count-badge completed">{completedTickets.length} completed</span>
+        </div>
+      </header>
+
+      {error && <div className="alert-error" role="alert">{error}</div>}
+      {notice && <div className="info-note" role="status">{notice}</div>}
+
+      <div className="engineer-service-toolbar">
+        <div className="engineer-service-toolbar-top">
+          <div className="engineer-filter-tabs" role="tablist" aria-label="Filter service tickets">
+            {[['all', `All (${tickets.length})`], ['active', `Active (${activeTickets.length})`], ['completed', `Completed (${completedTickets.length})`]].map(([key, label]) => (
+              <button key={key} type="button" role="tab" aria-selected={serviceFilter === key} className={'engineer-filter-tab' + (serviceFilter === key ? ' active' : '')} onClick={() => setServiceFilter(key)}>{label}</button>
+            ))}
+          </div>
+          <label className="engineer-service-search">
+            <Search size={15} aria-hidden="true" />
+            <input type="search" value={serviceSearch} onChange={event => setServiceSearch(event.target.value)} placeholder="Search ticket, customer, product…" aria-label="Search service tickets" />
+          </label>
+        </div>
+        <div className="engineer-service-toolbar-filters">
+          <select className="engineer-service-select" aria-label="Filter by warranty" value={serviceWarranty} onChange={event => setServiceWarranty(event.target.value)}>
+            <option value="">All warranties</option>
+            <option value="In-Warranty">In-Warranty</option>
+            <option value="Out-of-Warranty">Out-of-Warranty</option>
+          </select>
+          <select className="engineer-service-select" aria-label="Filter by priority" value={servicePriority} onChange={event => setServicePriority(event.target.value)}>
+            <option value="">All priorities</option>
+            <option value="High">High priority</option>
+            <option value="Medium">Medium priority</option>
+            <option value="Low">Low priority</option>
+          </select>
+          <select className="engineer-service-select" aria-label="Sort service tickets" value={serviceSort} onChange={event => setServiceSort(event.target.value)}>
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="priority">Highest priority</option>
+          </select>
+          {hasServiceFilters && (
+            <button type="button" className="engineer-clear-filters" onClick={() => { setServiceFilter('all'); setServiceWarranty(''); setServicePriority(''); setServiceSort('newest'); setServiceSearch(''); }}>
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="engineer-ticket-card">
+        <div className="engineer-ticket-list">
+          {!filteredTickets.length ? (
+            <div className="panel empty-state">
+              <ClipboardList size={25} />
+              <b>{tickets.length ? 'No matching service calls' : 'No assigned requests'}</b>
+              <span>{tickets.length ? 'Try changing your filters or search query.' : 'New service calls assigned to you will appear here.'}</span>
+            </div>
+          ) : filteredTickets.map((ticket) => {
+            const isOpen = expandedTicketId === ticket._id;
+            return (
+              <article className={'engineer-ticket engineer-ticket-accordion' + (isOpen ? ' open' : '') + (selectedServiceTicket === ticket.ticketNumber ? ' highlighted' : '')} id={'service-ticket-' + ticket.ticketNumber} key={ticket._id}>
+                <button
+                  type="button"
+                  className="engineer-ticket-summary-btn"
+                  aria-expanded={isOpen}
+                  aria-controls={'service-ticket-body-' + ticket._id}
+                  onClick={() => setExpandedTicketId(current => current === ticket._id ? '' : ticket._id)}
+                >
+                  <div className="engineer-ticket-summary-main">
+                    <div className="engineer-ticket-summary-line">
+                      <b>{ticket.ticketNumber}</b>
+                      {ticket.warrantyStatus && <span className={'engineer-warranty-pill' + (ticket.warrantyStatus === 'Out-of-Warranty' ? ' oow' : '')}>{ticket.warrantyStatus}</span>}
+                      {ticket.priority === 'High' && <span className="engineer-priority-pill">High priority</span>}
+                    </div>
+                    <h3>{ticket.issueCategory}</h3>
+                    <div className="engineer-ticket-summary-sub">
+                      <span>{ticket.customer?.name || 'Customer'}</span>
+                      <span>·</span>
+                      <span>{ticketProductText(ticket, 'productName')}</span>
+                      {ticket.createdAt && <><span>·</span><time>{ticketDate(ticket.createdAt)}</time></>}
+                    </div>
+                  </div>
+                  <div className="engineer-ticket-summary-right">
+                    <StatusPill status={ticket.status} />
+                    <span className="engineer-ticket-chevron" aria-hidden="true"><ChevronDown size={18} /></span>
+                  </div>
+                </button>
+                {isOpen && (
+                  <div id={'service-ticket-body-' + ticket._id} className="engineer-ticket-details-body">
+                    <p>{ticket.description}</p>
+                    <div className="engineer-ticket-machine">
+                      <b>{ticketProductText(ticket, 'productName')}</b>
+                      <span>Product no.: {ticketProductText(ticket, 'productNumber')} · Model: {ticketProductText(ticket, 'model')}</span>
+                      <span>Customer: {ticket.customer?.name || '—'} · {ticket.customer?.mobile || '—'}</span>
+                      {ticket.createdAt && <span>Reported: {ticketDate(ticket.createdAt)} at {ticketTime(ticket.createdAt)} (IST)</span>}
+                    </div>
+                    {(ticket.hasComplaintVideo || ticket.warrantyStatus === 'Out-of-Warranty' || (ticket.status !== 'Resolved' && ticket.status !== 'Closed' && ticket.status !== 'In Progress')) && (
+                      <div className="engineer-ticket-tools">
+                        {ticket.status !== 'Resolved' && ticket.status !== 'Closed' && ticket.status !== 'In Progress' && (
+                          <button type="button" className="button button-primary button-sm" disabled={busy} onClick={() => updateStatus(ticket, 'In Progress')}>Start work</button>
+                        )}
+                        {ticket.hasComplaintVideo && (
+                          <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/tickets/' + ticket._id + '/video', 'service-complaint', { headers: { Authorization: 'Bearer ' + token } }).catch(err => setError(err.message))}>Download complaint video</button>
+                        )}
+                        {ticket.warrantyStatus === 'Out-of-Warranty' && (
+                          <>
+                            <button type="button" className="button button-outline button-sm" disabled={busy || (!ticket.quotation && !(Number(ticket.serviceChargeBase) > 0))} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Generate quote'}</button>
+                            {ticket.quotation && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'share')}>Share PDF</button>}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {ticket.status !== 'Resolved' && ticket.status !== 'Closed'
+                      ? <EngineerServiceReport key={ticket._id} ticket={ticket} token={token} busy={busy} onSubmit={values => submitServiceReport(ticket, values)} />
+                      : ticket.serviceReport && <ServiceReportDetails report={ticket.serviceReport} />}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </> : <>
+      <section className="engineer-hero">
+        <div className="engineer-hero-copy">
+          <span className="eyebrow">HELLO, {engineer?.name?.split(' ')[0]?.toUpperCase() || 'ENGINEER'}</span>
+          <h1>Let’s get to work.</h1>
+          <p>Your monthly targets, quotations, and assigned service jobs organized in one place.</p>
+        </div>
+        <div className="engineer-hero-side">
+          <div className="engineer-hero-pills">
+            <span className="engineer-hero-pill"><i aria-hidden="true" />{activeTickets.length} active jobs</span>
+            <span className="engineer-hero-pill completed"><i aria-hidden="true" />{completedTickets.length} completed</span>
+          </div>
+          <Link className="engineer-hero-cta" to="/engineer/service">Open service page <ArrowRight size={16} /></Link>
+        </div>
+      </section>
+
+      {error && <div className="alert-error" role="alert">{error}</div>}
+      {notice && <div className="info-note" role="status">{notice}</div>}
+
+      <section className={'engineer-service-dropdown' + (serviceDropdownOpen ? ' open' : '')}>
+        <button
+          type="button"
+          className="engineer-service-dropdown-toggle"
+          aria-expanded={serviceDropdownOpen}
+          aria-controls="dashboard-service-dropdown"
+          onClick={() => setServiceDropdownOpen(open => !open)}
+        >
+          <div className="engineer-quotation-title">
+            <span className="engineer-section-icon service-icon" aria-hidden="true"><Wrench size={20} /></span>
+            <div>
+              <span className="eyebrow">ASSIGNED SERVICE CALLS</span>
+              <h2>Service calls</h2>
+              <p>Tap to preview assigned tickets, or open the Service page for full reports and updates.</p>
+            </div>
+          </div>
+          <div className="engineer-service-dropdown-meta">
+            <span className="engineer-count-badge active">{activeTickets.length} active</span>
+            <span className="engineer-count-badge completed">{completedTickets.length} completed</span>
+            <span className="engineer-service-dropdown-chevron" aria-hidden="true"><ChevronDown size={18} /></span>
+          </div>
+        </button>
+        {serviceDropdownOpen && (
+          <div id="dashboard-service-dropdown" className="engineer-service-dropdown-body">
+            <div className="engineer-service-dropdown-actions">
+              <small>Showing {tickets.length} assigned {tickets.length === 1 ? 'ticket' : 'tickets'}. Full reports and actions are on the Service page.</small>
+              <Link className="button button-primary button-sm" to="/engineer/service">Open service page <ArrowRight size={15} /></Link>
+            </div>
+            {!tickets.length ? (
+              <div className="engineer-quotation-empty">
+                <ClipboardList size={18} aria-hidden="true" />
+                <span>No assigned requests yet. New service calls assigned to you will appear here.</span>
+              </div>
+            ) : (
+              <div className="engineer-service-summary-list">
+                {tickets.map(ticket => (
+                  <article className="engineer-service-summary-row" key={ticket._id}>
+                    <div className="engineer-service-summary-info">
+                      <div className="engineer-service-summary-top">
+                        <b>{ticket.ticketNumber}</b>
+                        <StatusPill status={ticket.status} />
+                        {ticket.warrantyStatus && <span className={'engineer-warranty-pill' + (ticket.warrantyStatus === 'Out-of-Warranty' ? ' oow' : '')}>{ticket.warrantyStatus}</span>}
+                      </div>
+                      <strong>{ticket.issueCategory}{ticket.priority === 'High' ? ' · High priority' : ''}</strong>
+                      <span>{ticketProductText(ticket, 'productName')} · {ticket.customer?.name || 'Customer'}</span>
+                    </div>
+                    <Link className="button button-outline button-sm" to={`/engineer/service?ticket=${encodeURIComponent(ticket.ticketNumber)}`}>View in service <ArrowRight size={14} /></Link>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <EngineerRevenueDashboard canEdit={false} engineerMode token={token} />
+
+      <section className="panel engineer-quotation-center">
+        <header className="engineer-quotation-header">
+          <div className="engineer-quotation-title">
+            <span className="engineer-section-icon" aria-hidden="true"><FileText size={20} /></span>
+            <div>
+              <span className="eyebrow">QUOTATIONS</span>
+              <h2>Quotation generation</h2>
+              <p>Create quotes for your assigned out-of-warranty tickets using the company quotation format.</p>
+            </div>
+          </div>
+          <span className="engineer-count-badge">{oowTickets.length} {oowTickets.length === 1 ? 'OOW ticket' : 'OOW tickets'}</span>
+        </header>
+        {oowTickets.length ? (
+          <div className="engineer-quotation-list">
+            {oowTickets.map(ticket => (
+              <article className="engineer-quotation-row" key={ticket._id}>
+                <div>
+                  <b>{ticket.ticketNumber}</b>
+                  <span>{ticket.customer?.name || 'Customer'} · {ticketProductText(ticket, 'productName')}</span>
+                  <small>{ticket.quotation ? `Quotation ${ticket.quotation.number}` : Number(ticket.serviceChargeBase) > 0 ? `Master service charge ₹${Number(ticket.serviceChargeBase).toLocaleString('en-IN')} before GST` : 'Waiting for admin to verify customer location and service rate'}</small>
+                </div>
+                <div className="engineer-quotation-actions">
+                  <Link className="button button-outline button-sm" to={`/engineer/service?ticket=${encodeURIComponent(ticket.ticketNumber)}`}>Open call</Link>
+                  <button type="button" className="button button-primary button-sm" disabled={busy || (!ticket.quotation && !(Number(ticket.serviceChargeBase) > 0))} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Generate quote'}</button>
+                  {ticket.quotation && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'share')}>Share PDF</button>}
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="engineer-quotation-empty">
+            <FileText size={18} aria-hidden="true" />
+            <span>No out-of-warranty service calls are assigned to you yet. Quotes become available automatically when out-of-warranty tickets are assigned.</span>
+          </div>
+        )}
+      </section>
+    </>}
   </FieldAppShell>;
 }
 
@@ -668,7 +988,7 @@ function TicketTracker() {
 
 const navGroups = [
   { label: 'MAIN DASHBOARD', links: [{ to: '/admin', title: 'Main dashboard', icon: Gauge, end: true }, { to: '/admin/customers', title: 'Party', icon: Users }, { to: '/admin/masters', title: 'Masters', icon: ClipboardList }, { to: '/admin/sales', title: 'Sales', icon: FileSpreadsheet }, { to: '/admin/service', title: 'Service', icon: LifeBuoy }, { to: '/admin/installation', title: 'Installation', icon: Wrench }, { to: '/admin/expenses', title: 'Expense approvals', icon: FileText }] },
-  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
+  { label: 'SERVICE MANAGEMENT', serviceOnly: true, links: [{ to: '/admin/service/tickets', title: 'Service tickets', icon: LifeBuoy }, { to: '/admin/service/engineer-revenue', title: 'Engineer revenue', icon: Wallet }, { to: '/admin/service/accounts', title: 'Accounts ledger', icon: FileSpreadsheet }, { to: '/admin/service/machines', title: 'Machines', icon: Factory }] },
   { label: 'SERVICE TOOLS', serviceOnly: true, adminOnly: true, links: [{ to: '/admin/service/qr-codes', title: 'Company QR', icon: QrCode }] },
   { label: 'MANAGEMENT', adminOnly: true, links: [{ to: '/admin/attendance', title: 'Employee attendance', icon: Camera }, { to: '/admin/service/team', title: 'Team members', icon: ShieldCheck }] }
 ];
@@ -713,6 +1033,8 @@ function AdminApp() {
         <Route path="service/visits" element={<CustomerVisitReport />} />
         <Route path="service/reports" element={<ServiceReports />} />
         <Route path="service/tickets" element={<DataPage type="tickets" title="Service tickets" description="Review, assign and track customer requests." canDelete={user.role === 'admin'} />} />
+        <Route path="service/engineer-revenue" element={<EngineerRevenueDashboard canEdit={user.role === 'admin'} />} />
+        <Route path="service/accounts" element={<ServiceRevenueDashboard />} />
         <Route path="service/machines" element={<DataPage type="machines" title="Machines" description="Every machine in your connected fleet." canDelete={user.role === 'admin'} />} />
         <Route path="installation/records" element={<DataPage type="installations" title="Installation records" description="Field installation records from your team." canDownloadCommissioning={user.role === 'admin'} />} />
         <Route path="service/installations" element={<Navigate to="/admin/installation/records" replace />} />
@@ -893,6 +1215,7 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   const [search, setSearch] = useState(requestedSearch);
   useEffect(()=>{setSearch(requestedSearch);setPage(1);},[requestedSearch]);
   const [status, setStatus] = useState('');
+  const [ticketFilters, setTicketFilters] = useState({ warrantyStatus: '', priority: '', assignedEngineer: '' });
   const [page, setPage] = useState(1);
   const [busy, setBusy] = useState(true);
   const [deletingId, setDeletingId] = useState('');
@@ -906,6 +1229,7 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   const [selectedReports, setSelectedReports] = useState([]);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketError, setTicketError] = useState('');
+  const [quotationBusy, setQuotationBusy] = useState(false);
   const [assignmentOptions, setAssignmentOptions] = useState({ serviceUsers: [], engineers: [] });
   const [assignment, setAssignment] = useState('');
   const [internalNote, setInternalNote] = useState('');
@@ -915,17 +1239,18 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
     const params = new URLSearchParams({ page, limit: 10 });
     if (search) params.set('search', search);
     if (status) params.set('status', status);
+    if (type === 'tickets') for (const [key,value] of Object.entries(ticketFilters)) if (value) params.set(key,value);
     if (type === 'installations') for (const [key,value] of Object.entries(reportFilters)) if (value) params.set(key,value);
     request(`/${type}?${params}`).then(setData).catch((exception) => setError(exception.message)).finally(() => setBusy(false));
-  }, [type, page, search, status, reportFilters]);
+  }, [type, page, search, status, ticketFilters, reportFilters]);
   useEffect(() => { const timer = setTimeout(load, 250); return () => clearTimeout(timer); }, [load]);
   useEffect(() => {
     if (type === 'tickets') request('/assignment-options').then(setAssignmentOptions).catch((exception) => setError(exception.message));
   }, [type]);
   const exportType = type === 'machines' ? 'machine-master' : type;
-  const columns = type === 'tickets' ? ['Ticket', 'Customer', 'Date', 'Time (IST)', 'Product', 'Product / serial no.', 'Model', 'Machine QR no.', 'Nature of issue', 'Priority', 'Status', 'Assigned to'] : type === 'machines' ? ['Machine code', 'Product', 'Model', 'Serial number', 'Status', 'Created'] : type === 'customers' ? ['Customer', 'Mobile', 'Email', 'Machine', 'Registered'] : type === 'installations' ? ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date', 'Invoice copy', "Engineer's remark", 'Report'] : ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date'];
+  const columns = type === 'tickets' ? ['Ticket', 'Customer', 'Assigned to', 'Date', 'Time (IST)', 'Product', 'Product / serial no.', 'Model', 'Machine QR no.', 'Nature of issue', 'Priority', 'Status'] : type === 'machines' ? ['Machine code', 'Product', 'Model', 'Serial number', 'Status', 'Created'] : type === 'customers' ? ['Customer', 'Mobile', 'Email', 'Machine', 'Registered'] : type === 'installations' ? ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date', 'Invoice copy', "Engineer's remark", 'Report'] : ['Machine', 'Serial number', 'Customer', 'Engineer', 'Installation date'];
   function rowCells(row) {
-    if (type === 'tickets') return [<b className="ticket-id">{row.ticketNumber}</b>, row.customer?.name, ticketDate(row.createdAt), ticketTime(row.createdAt), ticketProductText(row, 'productName'), ticketProductText(row, 'productNumber'), ticketProductText(row, 'model'), row.machine?.machineCode, <span>{row.issueCategory}<small style={{ display: 'block', maxWidth: 240, whiteSpace: 'normal', marginTop: 5 }}>{row.description}</small></span>, <span className={`priority priority-${row.priority?.toLowerCase()}`}><i />{row.priority}</span>, <StatusPill status={row.status} />, row.assignedEngineer?.name || row.assignedTo?.name || 'Unassigned'];
+    if (type === 'tickets') return [<b className="ticket-id">{row.ticketNumber}</b>, row.customer?.name, row.assignedEngineer?.name || row.assignedTo?.name || 'Unassigned', ticketDate(row.createdAt), ticketTime(row.createdAt), ticketProductText(row, 'productName'), ticketProductText(row, 'productNumber'), ticketProductText(row, 'model'), row.machine?.machineCode, <span>{row.issueCategory}<small style={{ display: 'block', maxWidth: 240, whiteSpace: 'normal', marginTop: 5 }}>{row.description}</small></span>, <span className={`priority priority-${row.priority?.toLowerCase()}`}><i />{row.priority}</span>, <StatusPill status={row.status} />];
     if (type === 'machines') return [<b>{row.machineCode}</b>, row.productType || '—', row.model || '—', row.serialNumber || '—', <StatusPill status={row.status} />, new Date(row.createdAt).toLocaleDateString('en-IN')];
     if (type === 'customers') return [<b>{row.name}</b>, row.mobile, row.email || '—', row.machine?.machineCode, new Date(row.createdAt).toLocaleDateString('en-IN')];
     if (type === 'installations') return [row.machine?.machineCode, row.serialNumber, row.customerName, row.engineerName || '—', new Date(row.installationDate).toLocaleDateString('en-IN'), row.serviceReport?.invoiceCopy?.url ? <a href={row.serviceReport.invoiceCopy.url} target="_blank" rel="noreferrer">View PDF</a> : '—', row.serviceReport?.engineerRemark || '—', row.serviceReport ? <button type="button" className="button button-outline button-sm" onClick={()=>setInstallationReport(row)}>View report</button> : 'Not recorded'];
@@ -950,12 +1275,30 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   async function updateTicket() {
     if (!ticketDetail) return;
     try {
+      const latitude = ticketDetail.ticket.serviceLocation?.latitude;
+      const longitude = ticketDetail.ticket.serviceLocation?.longitude;
+      if ((latitude !== '' && latitude != null) !== (longitude !== '' && longitude != null)) {
+        setTicketError('Enter both customer GPS coordinates before saving.');
+        return;
+      }
       const payload = {
         status: ticketDetail.ticket.status,
         assignedTo: assignment.startsWith('service:') ? assignment.slice('service:'.length) : null,
         assignedEngineer: assignment.startsWith('engineer:') ? assignment.slice('engineer:'.length) : null,
         internalNote,
-        resolutionNotes
+        resolutionNotes,
+        serviceAddress: ticketDetail.ticket.serviceAddress || '',
+        serviceChargeType: ticketDetail.ticket.serviceChargeType || 'Service',
+        ...(latitude !== '' && latitude != null && longitude !== '' && longitude != null
+          ? { serviceLocation: { latitude: Number(latitude), longitude: Number(longitude) } }
+          : {}),
+        distanceOverrideKm: ticketDetail.ticket.distanceOverrideKm === '' || ticketDetail.ticket.distanceOverrideKm == null
+          ? null
+          : Number(ticketDetail.ticket.distanceOverrideKm),
+        ...(ticketDetail.ticket.invoiceNumber ? { invoiceNumber: ticketDetail.ticket.invoiceNumber } : {}),
+        ...(ticketDetail.ticket.invoiceDate ? { invoiceDate: ticketDetail.ticket.invoiceDate.slice(0, 10) } : {}),
+        ...(ticketDetail.ticket.billedAmount !== undefined && ticketDetail.ticket.billedAmount !== '' ? { billedAmount: Number(ticketDetail.ticket.billedAmount) } : {}),
+        ...(ticketDetail.ticket.paymentStatus && ticketDetail.ticket.paymentStatus !== 'Not applicable' ? { paymentStatus: ticketDetail.ticket.paymentStatus } : {})
       };
       const result = await request(`/tickets/${selected._id}`, { method: 'PATCH', body: JSON.stringify(payload) });
       setSelected(null); setTicketDetail(null);
@@ -967,6 +1310,49 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
         : result.engineerNotification?.sent ? 'Ticket updated and engineer notified.' : 'Ticket updated.');
       load(); setTimeout(() => setToast(''), 6000);
     } catch (exception) { setError(exception.message); }
+  }
+  async function createTicketQuotation() {
+    if (!selected) return;
+    setQuotationBusy(true);
+    setTicketError('');
+    try {
+      const quote = await request(`/tickets/${selected._id}/quotation`, { method: 'POST' });
+      setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, quotation: quote } }));
+      setToast(`Quotation ${quote.number} created in the existing quotation register.`);
+      setTimeout(() => setToast(''), 6000);
+    } catch (exception) {
+      setTicketError(exception.message);
+    } finally {
+      setQuotationBusy(false);
+    }
+  }
+  async function shareTicketQuotation() {
+    const quote = ticketDetail?.ticket?.quotation;
+    if (!quote?._id) return;
+    try {
+      const response = await request(`/quotations/${quote._id}/pdf`);
+      const file = new File([await response.blob()], `estimate-${quote.number || selected.ticketNumber}.pdf`, { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: `Service quotation ${quote.number}`, text: `Quotation for ${selected.ticketNumber}` });
+      else {
+        await downloadFile(`/quotations/${quote._id}/pdf`, `estimate-${quote.number || selected.ticketNumber}.pdf`);
+        setToast('PDF sharing is unavailable in this browser. Download the quotation to share it manually.');
+      }
+    } catch (exception) { setTicketError(exception.message); }
+  }
+  async function previewTicketQuotation() {
+    const quote = ticketDetail?.ticket?.quotation;
+    if (!quote?._id) return;
+    const previewWindow = window.open('about:blank', '_blank');
+    try {
+      const response = await request(`/quotations/${quote._id}/pdf`);
+      const url = URL.createObjectURL(await response.blob());
+      if (previewWindow) {
+        previewWindow.location.href = url;
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } else {
+        await downloadFile(`/quotations/${quote._id}/pdf`, `estimate-${quote.number || selected.ticketNumber}.pdf`);
+      }
+    } catch (exception) { previewWindow?.close(); setTicketError(exception.message); }
   }
   async function deleteRecord(row) {
     const label = type === 'tickets' ? `service ticket ${row.ticketNumber}` : type === 'machines' ? `machine ${row.machineCode}` : `customer ${row.name}`;
@@ -993,8 +1379,9 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   }
   const statuses = type === 'tickets' ? ['', 'Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'] : type === 'machines' ? ['', 'generated', 'installed', 'registered'] : [];
   const hasDeleteActions = canDelete && ['tickets', 'machines', 'customers'].includes(type);
-  return <div className="data-page"><div className="page-heading"><div><span className="eyebrow">OPERATIONS</span><h1>{title}</h1><p>{description}</p></div><div className="sales-actions">{type === 'installations' && <ExportButton type={exportType} search={search} filters={reportFilters} selectedIds={selectedReports} />}<ExportButton type={exportType} search={search} status={status} filters={type === 'installations' ? reportFilters : {}} /></div></div>
-    <section className="panel data-panel"><div className="data-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); setSelectedReports([]); }} placeholder={`Search ${type}…`} /></div><div className="toolbar-actions">{statuses.length > 0 && <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">All statuses</option>{statuses.filter(Boolean).map((value) => <option key={value} value={value}>{value}</option>)}</select>}<span className="result-count">{data.total} records</span></div></div>
+  const hasExtraFilters = (type === 'tickets' && Object.values(ticketFilters).some(Boolean)) || (type === 'installations' && Object.values(reportFilters).some(Boolean)) || Boolean(status) || Boolean(search);
+  return <div className="data-page"><div className="page-heading"><div><span className="eyebrow">OPERATIONS</span><h1>{title}</h1><p>{description}</p></div><div className="sales-actions">{type === 'installations' && <ExportButton type={exportType} search={search} filters={reportFilters} selectedIds={selectedReports} />}<ExportButton type={exportType} search={search} status={status} filters={type === 'installations' ? reportFilters : type === 'tickets' ? ticketFilters : {}} /></div></div>
+    <section className="panel data-panel"><div className="data-toolbar"><div className="search-box"><Search size={16} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); setSelectedReports([]); }} placeholder={`Search ${type}…`} /></div><div className="toolbar-actions">{statuses.length > 0 && <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">All statuses</option>{statuses.filter(Boolean).map((value) => <option key={value} value={value}>{value}</option>)}</select>}{type === 'tickets' && <><select aria-label="Filter by warranty" value={ticketFilters.warrantyStatus} onChange={(event) => { setTicketFilters(c => ({ ...c, warrantyStatus: event.target.value })); setPage(1); }}><option value="">All warranties</option><option value="In-Warranty">In-Warranty</option><option value="Out-of-Warranty">Out-of-Warranty</option></select><select aria-label="Filter by priority" value={ticketFilters.priority} onChange={(event) => { setTicketFilters(c => ({ ...c, priority: event.target.value })); setPage(1); }}><option value="">All priorities</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option></select><select aria-label="Filter by engineer" value={ticketFilters.assignedEngineer} onChange={(event) => { setTicketFilters(c => ({ ...c, assignedEngineer: event.target.value })); setPage(1); }}><option value="">All engineers</option><option value="unassigned">Unassigned</option>{assignmentOptions.engineers.map((person) => <option key={person._id} value={person._id}>{person.name}</option>)}</select></>}{hasExtraFilters && <button type="button" className="engineer-clear-filters" onClick={() => { setSearch(''); setStatus(''); setTicketFilters({ warrantyStatus: '', priority: '', assignedEngineer: '' }); setReportFilters({ from: '', to: '', customer: '', engineer: '', product: '', status: '' }); setPage(1); setSelectedReports([]); }}>Clear</button>}<span className="result-count">{data.total} records</span></div></div>
       {type === 'installations' && <div className="sales-actions" style={{margin:'12px 0',flexWrap:'wrap'}}>{[['from','From','date'],['to','To','date'],['customer','Customer','text'],['engineer','Engineer','text'],['product','Product','text']].map(([key,label,inputType])=><label className="field-label" key={key}>{label}<input type={inputType} value={reportFilters[key]} onChange={event=>{setPage(1);setSelectedReports([]);setReportFilters(current=>({...current,[key]:event.target.value}));}} /></label>)}<label className="field-label">Status<select value={reportFilters.status} onChange={event=>{setPage(1);setSelectedReports([]);setReportFilters(current=>({...current,status:event.target.value}));}}><option value="">All statuses</option><option value="installed">Installed</option><option value="registered">Registered</option></select></label></div>}
       {error && <div className="alert-error table-alert">{error}</div>}
       <div className="table-scroll"><table><thead><tr>{type === 'installations' && <th><input type="checkbox" aria-label="Select all installations on this page" checked={data.items.length > 0 && data.items.every(row=>selectedReports.includes(row._id))} onChange={event=>setSelectedReports(current=>event.target.checked?[...new Set([...current,...data.items.map(row=>row._id)])]:current.filter(id=>!data.items.some(row=>row._id===id)))}/></th>}{columns.map((column) => <th key={column}>{column}</th>)}{type === 'tickets' && <th />}{hasDeleteActions && <th>ACTIONS</th>}</tr></thead><tbody>{busy ? Array.from({ length: 5 }, (_, i) => <tr key={i}><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><span className="skeleton skeleton-row" /></td></tr>) : data.items.length ? data.items.map((row) => <tr key={row._id} className={type === 'tickets' ? 'clickable-row' : ''} onClick={() => type === 'tickets' && openTicket(row)}>{type === 'installations' && <td><input type="checkbox" aria-label={'Select installation for '+row.customerName} checked={selectedReports.includes(row._id)} onChange={event=>setSelectedReports(current=>event.target.checked?[...current,row._id]:current.filter(id=>id!==row._id))}/></td>}{rowCells(row).map((cell, i) => <td key={i}>{cell}</td>)}{type === 'tickets' && <td><ArrowUpRight size={15} className="table-action-icon" /></td>}{hasDeleteActions && <td><button type="button" className="button button-sm button-danger" disabled={Boolean(deletingId)} onClick={(event) => { event.stopPropagation(); deleteRecord(row); }} aria-label={`Delete ${type === 'tickets' ? row.ticketNumber : type === 'machines' ? row.machineCode : row.name}`}><Trash2 size={14} /> {deletingId === row._id ? 'Deleting…' : 'Delete'}</button></td>}</tr>) : <tr><td colSpan={columns.length + Number(type === 'tickets') + Number(hasDeleteActions)}><div className="empty-state table-empty"><ClipboardList size={23} /><b>Nothing to show just yet</b><span>Try adjusting your filters or search.</span></div></td></tr>}</tbody></table></div>
@@ -1005,14 +1392,17 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
       {ticketError && <div className="alert-error">{ticketError}</div>}
       {ticketBusy && <PageLoader />}
       {ticketDetail && <>
-        <div className="ticket-detail-summary"><span><small>CUSTOMER</small><b>{ticketDetail.ticket.customer?.name}</b><small>{ticketDetail.ticket.customer?.mobile}</small></span><span><small>MACHINE</small><b>{ticketDetail.machineHistory.machine.machineCode}</b><small>{ticketDetail.machineHistory.machine.productType} · {ticketDetail.machineHistory.machine.model || '—'}</small></span><span><small>PRODUCT / SERIAL NO.</small><b>{ticketProductText(ticketDetail.ticket, 'productNumber')}</b><small>Model: {ticketProductText(ticketDetail.ticket, 'model')}</small></span><span><small>REPORTED (IST)</small><b>{ticketDate(ticketDetail.ticket.createdAt)}</b><small>{ticketTime(ticketDetail.ticket.createdAt)}</small></span><span><small>NATURE OF ISSUE</small><b>{ticketDetail.ticket.issueCategory}</b><small>{ticketDetail.ticket.priority} priority</small></span></div>
+        <div className="ticket-detail-summary"><span><small>CUSTOMER</small><b>{ticketDetail.ticket.customer?.name}</b><small>{ticketDetail.ticket.customer?.mobile}</small></span><span><small>MACHINE</small><b>{ticketDetail.machineHistory.machine.machineCode}</b><small>{ticketDetail.machineHistory.machine.productType} · {ticketDetail.machineHistory.machine.model || '—'}</small></span><span><small>PRODUCT / SERIAL NO.</small><b>{ticketProductText(ticketDetail.ticket, 'productNumber')}</b><small>Model: {ticketProductText(ticketDetail.ticket, 'model')}</small></span><span><small>REPORTED (IST)</small><b>{ticketDate(ticketDetail.ticket.createdAt)}</b><small>{ticketTime(ticketDetail.ticket.createdAt)}</small></span><span><small>NATURE OF ISSUE</small><b>{ticketDetail.ticket.issueCategory}</b><small>{ticketDetail.ticket.priority} priority</small></span><span><small>BACK-OFFICE OWNER</small><b>{ticketDetail.ticket.backOfficeOwner || 'VR Mobility Admin'}</b><small>Assigns field engineer</small></span></div>
+        <div className="ticket-billing-summary"><span><small>WARRANTY</small><b>{ticketDetail.ticket.warrantyStatus || 'Pending verification'}</b></span><span><small>THANE ROUND-TRIP DISTANCE</small><b>{ticketDetail.ticket.distanceKm != null ? `${ticketDetail.ticket.distanceKm} km · ${ticketDetail.ticket.distanceSlab} (${ticketDetail.ticket.distanceMethod || 'estimate'})` : 'Pending customer location'}</b></span><span><small>MASTER CHARGE + GST</small><b>{ticketDetail.ticket.serviceChargeTotal != null ? `₹${Number(ticketDetail.ticket.serviceChargeBase).toLocaleString('en-IN')} + ₹${Number(ticketDetail.ticket.serviceChargeTax).toLocaleString('en-IN')} GST = ₹${Number(ticketDetail.ticket.serviceChargeTotal).toLocaleString('en-IN')}` : 'Rate pending'}</b></span><span><small>ENGINEER CREDIT</small><b>₹{Number(ticketDetail.ticket.revenueCreditAmount || 0).toLocaleString('en-IN')} · {ticketDetail.ticket.revenueCreditStatus || 'Pending'}</b></span></div>
         {ticketDetail.ticket.operatorName && <p><b>Operator / Technician</b> {ticketDetail.ticket.operatorName} · {ticketDetail.ticket.operatorMobile}</p>}
         {ticketDetail.ticket.serviceAddress && <p><b>Service address</b> {ticketDetail.ticket.serviceAddress}</p>}
         <ServiceReportDetails report={ticketDetail.ticket.serviceReport} />
         <div className="ticket-description"><span className="eyebrow">CUSTOMER DESCRIPTION</span><p>{ticketDetail.ticket.description}</p>{ticketDetail.ticket.errorCode && <small>Error code: {ticketDetail.ticket.errorCode}</small>}</div>
         {ticketDetail.ticket.hasComplaintVideo && <button type="button" className="button button-outline button-sm" onClick={() => downloadFile('/tickets/' + ticketDetail.ticket._id + '/video', 'service-complaint').catch(error => setError(error.message))}>Download complaint video</button>}
         {ticketDetail.ticket.photos?.length > 0 && <div className="ticket-photos">{ticketDetail.ticket.photos.map((photo) => <a href={photo.url} target="_blank" rel="noreferrer" key={photo.url}><img src={photo.url} alt="Customer-submitted issue" loading="lazy" /></a>)}</div>}
-        <div className="detail-edit-grid"><label className="field-label">Status<select value={ticketDetail.ticket.status} onChange={(event) => setTicketDetail({ ...ticketDetail, ticket: { ...ticketDetail.ticket, status: event.target.value } })}>{['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((value) => <option key={value}>{value}</option>)}</select></label><label className="field-label">Assign to<select value={assignment} onChange={(event) => setAssignment(event.target.value)}><option value="">Unassigned</option><optgroup label="Field engineers">{assignmentOptions.engineers.map((person) => <option value={`engineer:${person._id}`} key={`engineer-${person._id}`}>{person.name} · {person.mobile}</option>)}</optgroup><optgroup label="Service team">{assignmentOptions.serviceUsers.map((person) => <option value={`service:${person._id}`} key={`service-${person._id}`}>{person.name}</option>)}</optgroup></select></label></div>
+        <section className="ticket-payment-section"><h3>Service location &amp; pricing</h3><div className="detail-edit-grid"><label className="field-label">Service address<input maxLength={1000} value={ticketDetail.ticket.serviceAddress || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceAddress: event.target.value } }))} /></label><label className="field-label">Customer latitude<input type="number" min="-90" max="90" step="any" value={ticketDetail.ticket.serviceLocation?.latitude ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceLocation: { ...current.ticket.serviceLocation, latitude: event.target.value } } }))} /></label><label className="field-label">Customer longitude<input type="number" min="-180" max="180" step="any" value={ticketDetail.ticket.serviceLocation?.longitude ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceLocation: { ...current.ticket.serviceLocation, longitude: event.target.value } } }))} /></label><label className="field-label">Charge type<select value={ticketDetail.ticket.serviceChargeType || 'Service'} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceChargeType: event.target.value } }))}><option>Service</option><option>Calibration</option></select></label><label className="field-label">Round-trip road distance override (km)<input type="number" min="0" max="50000" step="0.1" value={ticketDetail.ticket.distanceOverrideKm ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, distanceOverrideKm: event.target.value } }))} /></label></div><p className="muted">Confirm the customer's saved location before assignment. Coordinates provide an estimate; enter a verified road round-trip distance to override it.</p></section>
+        <div className="detail-edit-grid"><label className="field-label">Status<select value={ticketDetail.ticket.status} onChange={(event) => setTicketDetail({ ...ticketDetail, ticket: { ...ticketDetail.ticket, status: event.target.value } })}>{['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((value) => <option key={value} disabled={value === 'Closed' && ticketDetail.ticket.warrantyStatus === 'Out-of-Warranty' && ticketDetail.ticket.paymentStatus !== 'Paid'}>{value}</option>)}</select></label><label className="field-label">Assign to<select value={assignment} onChange={(event) => setAssignment(event.target.value)}><option value="">Unassigned / VR Mobility Admin queue</option><optgroup label="Field engineers">{assignmentOptions.engineers.map((person) => <option value={`engineer:${person._id}`} key={`engineer-${person._id}`}>{person.name} · {person.mobile}</option>)}</optgroup><optgroup label="Service team">{assignmentOptions.serviceUsers.map((person) => <option value={`service:${person._id}`} key={`service-${person._id}`}>{person.name}</option>)}</optgroup></select></label></div>
+        {ticketDetail.ticket.warrantyStatus === 'Out-of-Warranty' && <section className="ticket-payment-section"><h3>Out-of-warranty billing</h3><div className="detail-edit-grid"><label className="field-label">Invoice number<input maxLength={100} value={ticketDetail.ticket.invoiceNumber || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceNumber: event.target.value } }))} /></label><label className="field-label">Invoice date<input type="date" value={ticketDetail.ticket.invoiceDate?.slice(0, 10) || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceDate: event.target.value } }))} /></label><label className="field-label">Actual billed service value (before GST)<input type="number" min="0" step="0.01" value={ticketDetail.ticket.billedAmount ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, billedAmount: event.target.value } }))} /></label><label className="field-label">Payment status<select value={ticketDetail.ticket.paymentStatus || 'Unpaid'} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, paymentStatus: event.target.value } }))}><option>Unpaid</option><option>Paid</option></select></label></div><p className="muted">GST (18%): ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 0.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')} · Invoice total: ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 1.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')}. Ticket closes after payment and a resolved service report.</p>{ticketDetail.ticket.quotation ? <div className="sales-actions"><Link className="button button-outline button-sm" to="/admin/sales/quotations">Quotation {ticketDetail.ticket.quotation.number || 'created'} · register</Link><button type="button" className="button button-outline button-sm" onClick={previewTicketQuotation}>Preview PDF</button><button type="button" className="button button-outline button-sm" onClick={() => downloadFile(`/quotations/${ticketDetail.ticket.quotation._id}/pdf`, `estimate-${ticketDetail.ticket.quotation.number || selected.ticketNumber}.pdf`).catch(exception => setTicketError(exception.message))}>Download PDF</button><button type="button" className="button button-outline button-sm" onClick={shareTicketQuotation}>Share PDF</button></div> : <button type="button" className="button button-outline button-sm" disabled={quotationBusy} onClick={createTicketQuotation}>{quotationBusy ? 'Preparing quotation…' : 'Create quotation using existing format'}</button>}</section>}
         <label className="field-label">Internal note <textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={2000} rows="2" placeholder="Add an internal update for the service team" /></label>
         <label className="field-label">Resolution notes <textarea value={resolutionNotes} onChange={(event) => setResolutionNotes(event.target.value)} maxLength={3000} rows="2" placeholder="Record how this issue was resolved" /></label>
         <div className="detail-section"><span className="eyebrow">STATUS TIMELINE</span><div className="audit-list">{ticketDetail.ticket.statusHistory?.map((entry, index) => <div className="audit-entry" key={`${entry.status}-${entry.at}-${index}`}><i /><span><b>{entry.status}</b><small>{entry.changedBy} · {new Date(entry.at).toLocaleString('en-IN')}</small></span></div>)}</div></div>

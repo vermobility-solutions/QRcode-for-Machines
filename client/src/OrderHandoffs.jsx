@@ -63,12 +63,31 @@ function MachineAssignment({ group, order, engineers, token, onAssigned }) {
 }
 export default function OrderHandoffs({ orders, token, onAssigned }) {
   const [engineers,setEngineers]=useState([]),[loading,setLoading]=useState(true),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+  const [search,setSearch]=useState(''),[statusFilter,setStatusFilter]=useState('');
   const location=useLocation(),quotation=new URLSearchParams(location.search).get('quotation');
-  const visible=quotation?orders.filter(order=>String(personId(order.quotation))===quotation):orders;
+  const orderTime = order => new Date(order.createdAt || order.updatedAt || 0).getTime() || 0;
+  const orderStatus = order => {
+    const machines = order.machines || [];
+    if (!machines.length) return 'Service-only';
+    const eligible = machines.filter(machine => !isInstalled(machine));
+    if (!eligible.length) return 'Installed';
+    if (eligible.some(machine => machine.installationStatus === 'In progress')) return 'In progress';
+    const assignedCount = eligible.filter(machine => personId(machineEngineer(machine, order))).length;
+    return assignedCount ? assignedCount === eligible.length ? 'Assigned' : 'Partially assigned' : 'Unassigned';
+  };
+  const queryText = search.trim().toLowerCase();
+  const baseOrders = (quotation?orders.filter(order=>String(personId(order.quotation))===quotation):orders).slice().sort((a,b)=>orderTime(b)-orderTime(a));
+  const visible = baseOrders.filter(order => {
+    if (statusFilter && orderStatus(order) !== statusFilter) return false;
+    if (!queryText) return true;
+    const machineText = (order.machines || []).flatMap(m => [m.productType, m.model, m.assignedEngineer?.name]);
+    return [order.quotation?.number, order.number, order.customer?.name, order.customer?.address, order.status, order.engineer?.name, ...machineText].filter(Boolean).join(' ').toLowerCase().includes(queryText);
+  });
   useEffect(()=>{const controller=new AbortController();setLoading(true);setError('');request('/engineers',{headers:{Authorization:'Bearer '+token},signal:controller.signal}).then(data=>{if(!controller.signal.aborted)setEngineers(data.items.filter(engineer=>engineer.active&&!engineer.deletedAt));}).catch(error=>{if(!controller.signal.aborted)setError(error.message);}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[token,attempt]);
   return <section className="panel sales-panel"><div className="field-section-heading"><div><h2>Installation handoff &amp; engineer assignment</h2><p className="muted">Assign an active engineer to each machine. Assigned orders stay here so you can track progress.</p></div>{quotation&&<Link className="button button-outline button-sm" to="/admin/sales/orders">View all orders</Link>}</div>
+    {baseOrders.length>0&&<div className="ops-filter-bar"><div className="ops-filter-pills" role="tablist" aria-label="Filter installation orders">{['','Unassigned','Partially assigned','Assigned','In progress','Installed'].map(value=><button key={value||'all'} type="button" role="tab" aria-selected={statusFilter===value} className={'ops-filter-pill'+(statusFilter===value?' active':'')} onClick={()=>setStatusFilter(value)}>{value||'All'}</button>)}</div><div className="ops-filter-controls"><label className="ops-search-input"><input type="search" value={search} onChange={event=>setSearch(event.target.value)} placeholder="Search order, customer, machine…" aria-label="Search installation orders" style={{paddingLeft:12}} /></label></div></div>}
     {loading&&<p role="status">Loading engineers...</p>}{error&&<div className="alert-error" role="alert">{error} <button type="button" className="button button-outline button-sm" onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>}{!loading&&!error&&!engineers.length&&<p className="info-note">Add an active engineer in <Link to="/admin/service/team">Team members</Link> before assigning an installation.</p>}
     {visible.map(order=><article className="sales-order" key={order._id}><h3>{order.quotation?.number || order.number} - {order.customer?.name || 'Customer'}</h3><p>{order.customer?.address} - {order.status}</p>{order.extendedWarranty === true && <p className="info-note">Extended warranty applies to the machines in this order.</p>}{order.missingMachineCount>0&&<div className="sales-message" role="alert">A machine record is missing for this order. Contact admin to restore it.</div>}{groupInstallationMachines(order.machines||[]).map(group=><MachineAssignment key={group.key} group={group} order={order} engineers={engineers} token={token} onAssigned={onAssigned}/>)}{!order.machines?.length&&!order.missingMachineCount&&<p className="muted">Service-only order. No machine installation is required.</p>}</article>)}
-    {!visible.length&&<div className="sales-empty"><p>{quotation?'No installation order was found for this quotation.':'No installation orders yet. Create an order from a saved quotation, then assign its engineer here.'}</p><Link className="button button-outline button-sm" to="/admin/sales/quotations">Open quotations</Link></div>}
+    {!visible.length&&<div className="sales-empty"><p>{baseOrders.length?'No orders match your search or filter.':quotation?'No installation order was found for this quotation.':'No installation orders yet. Create an order from a saved quotation, then assign its engineer here.'}</p>{!baseOrders.length&&<Link className="button button-outline button-sm" to="/admin/sales/quotations">Open quotations</Link>}</div>}
   </section>;
 }

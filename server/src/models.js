@@ -93,6 +93,7 @@ const customerSchema = new Schema({
   serialNumber: { type: String, required: true }, model: String, productType: String, purchaseDate: Date, dealer: String
 }, { timestamps: true });
 customerSchema.add({ contacts: [{ name: { type: String, maxlength: 150 }, role: { type: String, enum: ['owner', 'manager', 'operator', 'other'], default: 'operator' }, mobile: { type: String, required: true, match: /^\+?\d{10,15}$/ } }] });
+customerSchema.add({ partyType: { type: String, enum: ['Vendor', 'Customer', 'Vendor/Customer'] }, vendorTypes: { type: [String], default: undefined } });
 customerSchema.add(categorySchemaFields());
 customerSchema.add({ competitorBrands: String, machinePhoto: photoSchema, district: String, ownerMobile: String, managerSameAsOwner: { type: Boolean, default: false } });
 customerSchema.plugin(customerLocation);
@@ -102,6 +103,7 @@ ticketReportSchema.add({ template: Schema.Types.Mixed, diagnosis: String, workDo
 const ticketSchema = new Schema({
   operatorName: { type: String, maxlength: 120 }, operatorMobile: String, serviceAddress: { type: String, maxlength: 1000 },
   requestLocation: { latitude:Number, longitude:Number, capturedAt:Date },
+  serviceLocation: { latitude: Number, longitude: Number, verifiedAt: Date, verifiedBy: { type: Schema.Types.ObjectId, ref: 'User' } },
   ticketNumber: { type: String, unique: true, index: true },
   machine: { type: Schema.Types.ObjectId, ref: 'Machine', required: true, index: true },
   customer: { type: Schema.Types.ObjectId, ref: 'Customer', required: function () { return !this.salesCustomer; } },
@@ -113,12 +115,36 @@ const ticketSchema = new Schema({
   errorCode: String, photos: [photoSchema], complaintVideo: { type: String, select: false },
   priority: { type: String, enum: ['Low', 'Medium', 'High'], default: 'Medium' },
   status: { type: String, enum: ['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'], default: 'Open', index: true },
+  backOfficeOwner: { type: String, default: 'VR Mobility Admin', maxlength: 120 },
   assignedTo: { type: Schema.Types.ObjectId, ref: 'User', index: true },
   assignedEngineer: { type: Schema.Types.ObjectId, ref: 'Engineer', index: true },
   statusHistory: [{ status: String, note: String, changedBy: String, at: { type: Date, default: Date.now } }],
   auditTrail: [{ action: String, message: String, changedBy: String, at: { type: Date, default: Date.now } }],
   resolutionNotes: String,
   serviceReport: ticketReportSchema,
+  warrantyStatus: { type: String, enum: ['In-Warranty', 'Out-of-Warranty', 'AMC', 'Pending verification'], default: 'Pending verification' },
+  serviceProduct: { type: Schema.Types.ObjectId, ref: 'Product' },
+  serviceChargeType: { type: String, enum: ['Service', 'Calibration'], default: 'Service' },
+  serviceRate: { type: Schema.Types.ObjectId, ref: 'ServiceChargeRate' },
+  quotation: { type: Schema.Types.ObjectId, ref: 'Quotation' },
+  distanceKm: { type: Number, min: 0 },
+  distanceOverrideKm: { type: Number, min: 0, max: 50000 },
+  distanceMethod: { type: String, enum: ['coordinate estimate', 'admin road-distance override'] },
+  distanceSlab: { type: String, enum: ['upto200', 'upto500', 'over500'] },
+  serviceChargeBase: { type: Number, min: 0 },
+  serviceChargeTax: { type: Number, min: 0 },
+  serviceChargeTotal: { type: Number, min: 0 },
+  warrantyCreditAmount: { type: Number, min: 0, default: 0 },
+  revenueCreditAmount: { type: Number, min: 0, default: 0 },
+  revenueCreditStatus: { type: String, enum: ['Pending', 'Credited', 'Not eligible'], default: 'Pending' },
+  billedAmount: { type: Number, min: 0 },
+  billedTax: { type: Number, min: 0 },
+  billedTotal: { type: Number, min: 0 },
+  invoiceNumber: { type: String, maxlength: 100 },
+  invoiceDate: Date,
+  paymentStatus: { type: String, enum: ['Not applicable', 'Unpaid', 'Paid'], default: 'Not applicable' },
+  paidAt: Date,
+  revenueCreditedAt: Date,
   idempotencyKey: { type: String, unique: true, sparse: true }
 }, { timestamps: true });
 ticketSchema.index({ createdAt: -1 });
@@ -128,7 +154,9 @@ const engineerSchema = new Schema({
   name: { type: String, required: true },
   mobile: { type: String, required: true, unique: true },
   passwordHash: String,
-  active: { type: Boolean, default: true }
+  active: { type: Boolean, default: true },
+  monthlyRevenueTarget: { type: Number, min: 0, default: 50000 },
+  dailyCallTarget: { type: Number, min: 0, default: 3 }
 }, { timestamps: true });
 const engineerAttendanceSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
@@ -162,6 +190,19 @@ export const Machine = model('Machine', machineSchema);
 export const Installation = model('Installation', installationSchema);
 export const Customer = model('Customer', customerSchema);
 export const Ticket = model('Ticket', ticketSchema);
+const engineerServiceCreditSchema = new Schema({
+  ticket: { type: Schema.Types.ObjectId, ref: 'Ticket', required: true, unique: true },
+  ticketNumber: { type: String, required: true, index: true },
+  engineer: { type: Schema.Types.ObjectId, ref: 'Engineer', required: true, index: true },
+  creditType: { type: String, enum: ['Warranty', 'Out-of-Warranty'], required: true },
+  billedServiceAmount: { type: Number, min: 0, required: true },
+  creditedAmount: { type: Number, min: 0, required: true },
+  creditedAt: { type: Date, required: true },
+  creditedBy: String,
+  customerName: String
+}, { timestamps: true });
+engineerServiceCreditSchema.index({ engineer: 1, creditedAt: -1 });
+export const EngineerServiceCredit = model('EngineerServiceCredit', engineerServiceCreditSchema);
 export const Engineer = model('Engineer', engineerSchema);
 export const EngineerAttendanceRecord = model('EngineerAttendanceRecord', engineerAttendanceSchema);
 export const User = model('User', userSchema);

@@ -9,7 +9,7 @@ import salesRouter from '../src/sales-routes.js';
 import categoryRouter, { ProductCategory } from '../src/product-categories.js';
 import { CustomerCategory } from '../src/customer-categories.js';
 import { User } from '../src/models.js';
-import { Product, Quotation, SalesAudit, SalesCustomer } from '../src/sales-models.js';
+import { Product, Quotation, SalesAudit, SalesCustomer, VendorType } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 import { requiresDiscountApproval } from '../src/sales-policy.js';
 
@@ -32,6 +32,12 @@ test('masters: category integrity, per-product discounts, permissions, edit conf
     assert.equal((await call(null,'/sales/discount-master')).status,401);
     assert.equal((await call(sales,'/sales/discount-master')).status,403);
     assert.equal((await call(sales,'/product-categories','POST',{name:'Blocked'})).status,403);
+    const vendorCategory=await call(admin,'/sales/vendor-types','POST',{name:'Parts',parent:null});assert.equal(vendorCategory.status,201);
+    const vendorSubcategory=await call(admin,'/sales/vendor-types','POST',{name:'Hydraulics',parent:vendorCategory.data._id});assert.equal(vendorSubcategory.status,201);assert.equal(String(vendorSubcategory.data.parent),vendorCategory.data._id);
+    assert.equal((await call(admin,'/sales/vendor-types','POST',{name:'Nested',parent:vendorSubcategory.data._id})).status,422);
+    assert.equal((await call(admin,'/sales/vendor-types/'+vendorCategory.data._id,'PATCH',{name:vendorCategory.data.name,parent:vendorCategory.data._id})).status,422);
+    assert.equal((await call(admin,'/sales/vendor-types')).data.items.length,2);
+    assert.ok(await VendorType.exists({_id:vendorSubcategory.data._id,parent:vendorCategory.data._id}));
     const category=await call(admin,'/product-categories','POST',{name:'Workshop equipment'});assert.equal(category.status,201);
     const sub=await call(admin,'/product-categories','POST',{name:'Lifts',parent:category.data._id});assert.equal(sub.status,201);
     assert.equal((await call(admin,'/product-categories','POST',{name:'Workshop Equipment'})).status,409);

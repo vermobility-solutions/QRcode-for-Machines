@@ -31,7 +31,7 @@ export default function EngineerNotifications({ token }) {
         setData(current => ({ ...current, unreadCount: Math.max(0, current.unreadCount - 1), items: current.items.map(row => row._id === item._id ? { ...row, readAt: new Date().toISOString() } : row) }));
       }
       setOpen(false);
-      if (item.type === 'service') navigate('/engineer?ticket=' + encodeURIComponent(item.ticketNumber));
+      if (item.type === 'service') navigate('/engineer/service?ticket=' + encodeURIComponent(item.ticketNumber));
       else {
         const machineCode = item.qrNumbers?.[0];
         navigate('/engineer/assignments' + (machineCode ? `?machine=${encodeURIComponent(machineCode)}` : ''));

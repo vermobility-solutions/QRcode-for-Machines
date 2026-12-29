@@ -243,6 +243,7 @@ function validateOffs(values) { if (!Array.isArray(values) || values.some(v => !
 router.put('/shifts/:id', admin, asyncHandler(async (req, res) => {
   const b = req.body;
   if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 100 || !['fixed', 'flexible'].includes(b.kind || 'fixed') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(b.end)) fail('Provide shift name, type and valid start/end times.');
+  if (await Shift.exists({ _id: { $ne: req.params.id === 'new' ? null : req.params.id }, name: b.name.trim() })) fail('A shift with this name already exists. Choose a different name.', 409);
   for (const k of ['graceMinutes', 'fullDayMinutes', 'halfDayMinutes']) if (!Number.isFinite(b[k]) || b[k] < 0 || b[k] > 1440) fail('Shift minutes must be between 0 and 1440.');
   if (b.fullDayMinutes < 1 || b.halfDayMinutes > b.fullDayMinutes) fail('Invalid shift thresholds.'); validateOffs(b.weeklyOffs);
   if (!Array.isArray(b.employees) || b.employees.some(e => !mongoose.isValidObjectId(e)) || !Array.isArray(b.departments) || b.departments.some(d => typeof d !== 'string' || d.length > 100)) fail('Invalid shift assignments.');

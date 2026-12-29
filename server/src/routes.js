@@ -1,7 +1,8 @@
 import { installationFilter, selectedFilter, exportReportWorkbook } from './report-exports.js';
 import { outcomeForCall, serviceReportTemplate } from './service-report-template.js';
 import { InstallationRequest } from './installation-requests.js';
-import { Product } from './sales-models.js';
+import { Product, ServiceOperationsSettings, ServiceChargeRate } from './sales-models.js';
+import { calculateServiceTax, calculateWarrantyCredit, distanceKm, resolveRoundTripSlab, serviceWarrantyStatus } from './service-billing.js';
 import { commissioningCertificate } from './commissioning-certificate.js';
 import { addCommissioningSheet } from './commissioning-excel.js';
 import { visibleResources, installationProof, ticketVideoUpload, storeTicketVideo, verifyTicketVideo, sendTicketVideo } from './product-resources.js';
@@ -12,6 +13,7 @@ import { uploadDirectory } from './storage.js';
 import { companyQrUrl, companyIdentities } from './company-routes.js';
 import { matchesPhone, matchesPhoneHash } from './customer-identity.js';
 import { SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
+import { calculate as calculateQuotation } from './sales-domain.js';
 import { AttendanceProfile } from './attendance-models.js';
 import { serviceTicketSession, serviceProductSnapshot, ticketProductText, attachTicketCustomers } from './ticket-products.js';
 import { QrCode } from './qr/qr-model.js';
@@ -30,8 +32,8 @@ import { mkdirSync } from 'node:fs';
 import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomBytes } from 'node:crypto';
-import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification, SalaryProfile } from './models.js';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification, EngineerServiceCredit, SalaryProfile } from './models.js';
 import { config } from './config.js';
 import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './middleware.js';
 import { createOtpChallenge, notifyBackOffice, notifyEngineerAssignment, sendCustomerConfirmation, verifyOtpChallenge } from './services.js';
@@ -49,6 +51,97 @@ async function updateEngineerCustomerContacts(Model, filter, fields) {
   return true;
 }
 const searchRegex = (value) => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const validLocation = location => location != null && location.latitude != null && location.longitude != null &&
+  Number.isFinite(Number(location.latitude)) && Number.isFinite(Number(location.longitude)) &&
+  Number(location.latitude) >= -90 && Number(location.latitude) <= 90 && Number(location.longitude) >= -180 && Number(location.longitude) <= 180;
+async function calculateAssignedServiceRate(ticket, actorId) {
+  const machine = await Machine.findById(ticket.machine);
+  if (!machine?.product) throw Object.assign(new Error('Link this machine to a Product Master item before assigning a service engineer.'), { status: 409 });
+  if (!validLocation(ticket.serviceLocation)) {
+    const [installation, customer] = await Promise.all([
+      Installation.findOne({ machine: ticket.machine }).select('location siteAddress').lean(),
+      ticket.salesCustomer ? SalesCustomer.findById(ticket.salesCustomer).select('location address').lean() : Customer.findById(ticket.customer).select('location address').lean()
+    ]);
+    const fallbackLocation = validLocation(customer?.location) ? customer.location : installation?.location;
+    if (validLocation(fallbackLocation)) ticket.serviceLocation = { latitude: Number(fallbackLocation.latitude), longitude: Number(fallbackLocation.longitude) };
+    if (!ticket.serviceAddress) ticket.serviceAddress = customer?.address || installation?.siteAddress;
+  }
+  if (!validLocation(ticket.serviceLocation)) throw Object.assign(new Error('Customer location is missing. Correct the service address and GPS coordinates before assigning the engineer.'), { status: 422 });
+  const settings = await ServiceOperationsSettings.findById('service-operations').lean();
+  const office = settings?.officeLocation || { latitude: 19.2183, longitude: 72.9781 };
+  const override = ticket.distanceOverrideKm;
+  const oneWay = distanceKm(office, ticket.serviceLocation);
+  const distance = override == null ? resolveRoundTripSlab(oneWay) : resolveRoundTripSlab(Number(override) / 2);
+  if (!distance) throw Object.assign(new Error('Could not calculate the office-to-customer distance. Check the office and customer coordinates.'), { status: 422 });
+  const rate = await ServiceChargeRate.findOne({
+    product: machine.product, chargeType: ticket.serviceChargeType || 'Service', distanceSlab: distance.slab,
+    status: 'Active', effectiveFrom: { $lte: new Date() }
+  }).sort({ effectiveFrom: -1, createdAt: -1 });
+  if (!rate) {
+    const product = await Product.findById(machine.product).select('name').lean();
+    throw Object.assign(new Error(`No active ${ticket.serviceChargeType || 'Service'} rate for ${product?.name || 'this product'} in the ${distance.slab} slab. Add an active rate in Service Charge Master before assigning.`), { status: 409 });
+  }
+  const tax = calculateServiceTax(rate.amount, 18);
+  ticket.serviceProduct = machine.product;
+  ticket.serviceRate = rate._id;
+  ticket.distanceKm = distance.roundTripKm;
+  ticket.distanceSlab = distance.slab;
+  ticket.distanceMethod = override == null ? 'coordinate estimate' : 'admin road-distance override';
+  ticket.serviceChargeBase = tax.base;
+  ticket.serviceChargeTax = tax.tax;
+  ticket.serviceChargeTotal = tax.total;
+  ticket.warrantyStatus = serviceWarrantyStatus(machine, machineWarranty(machine));
+  if (ticket.warrantyStatus === 'Pending verification') throw Object.assign(new Error('Add the machine purchase and installation dates before assigning it so warranty status can be calculated.'), { status: 422 });
+  ticket.serviceLocation.verifiedBy = actorId;
+  ticket.serviceLocation.verifiedAt = new Date();
+}
+
+async function creditClosedServiceTicket(ticket, actorId) {
+  if (ticket.status !== 'Closed') return;
+  const previous = await EngineerServiceCredit.findOne({ ticket: ticket._id });
+  if (previous) {
+    ticket.revenueCreditStatus = 'Credited';
+    ticket.revenueCreditAmount = previous.creditedAmount;
+    ticket.revenueCreditedAt = previous.creditedAt;
+    if (previous.creditType === 'Warranty') ticket.warrantyCreditAmount = previous.creditedAmount;
+    return;
+  }
+  if (!ticket.assignedEngineer) {
+    ticket.revenueCreditStatus = 'Not eligible';
+    return;
+  }
+  let creditType;
+  let creditedAmount;
+  if (ticket.warrantyStatus === 'In-Warranty') {
+    if (!(Number(ticket.serviceChargeBase) > 0)) throw Object.assign(new Error('An active service rate is required before closing this in-warranty ticket.'), { status: 409 });
+    creditType = 'Warranty';
+    creditedAmount = calculateWarrantyCredit(Number(ticket.serviceChargeBase));
+  } else if (ticket.warrantyStatus === 'Out-of-Warranty') {
+    if (ticket.paymentStatus !== 'Paid') throw Object.assign(new Error('Record payment before closing this out-of-warranty ticket.'), { status: 422 });
+    creditType = 'Out-of-Warranty';
+    creditedAmount = Number(ticket.billedAmount || 0);
+  } else {
+    ticket.revenueCreditStatus = 'Not eligible';
+    return;
+  }
+  const customer = ticket.salesCustomer ? await SalesCustomer.findById(ticket.salesCustomer).select('name').lean() : await Customer.findById(ticket.customer).select('name').lean();
+  let credit;
+  try {
+    credit = await EngineerServiceCredit.create({
+      ticket: ticket._id, ticketNumber: ticket.ticketNumber, engineer: ticket.assignedEngineer,
+      creditType, billedServiceAmount: Number(ticket.billedAmount ?? ticket.serviceChargeBase ?? 0),
+      creditedAmount, creditedAt: new Date(), creditedBy: String(actorId), customerName: customer?.name || ''
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    credit = await EngineerServiceCredit.findOne({ ticket: ticket._id });
+    if (!credit) throw error;
+  }
+  ticket.revenueCreditStatus = 'Credited';
+  ticket.revenueCreditAmount = credit.creditedAmount;
+  ticket.revenueCreditedAt = credit.creditedAt;
+  if (credit.creditType === 'Warranty') ticket.warrantyCreditAmount = credit.creditedAmount;
+}
 const engineerMobileVariants = (value) => {
   const digits = String(value).replace(/\D/g, '');
   const national = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
@@ -614,6 +707,8 @@ router.post('/tickets', customerMachine, [
   if (!machine) return res.status(404).json({ message: 'No installed product is linked to this account.' });
   const customer = req.verifiedCustomer;
   if (!customer) return res.status(404).json({ message: 'Customer registration not found.' });
+  const installation = await Installation.findOne({ machine: machine._id }).select('location siteAddress').lean();
+  const serviceLocation = validLocation(customer.location) ? customer.location : installation?.location;
   const selectedIds = req.body.affectedMachineIds || [String(machine._id)];
   if (new Set(selectedIds).size !== selectedIds.length) return res.status(422).json({ message: 'Select each product only once.' });
   const owned = req.serviceProducts;
@@ -629,10 +724,15 @@ router.post('/tickets', customerMachine, [
   }
   let ticket;
   try {
+    const warranty = machineWarranty(machine);
+    const warrantyStatus = serviceWarrantyStatus(machine, warranty);
     ticket = await Ticket.create({
       machine: machine._id, ...(req.serviceCustomerType === 'crm' ? { salesCustomer: customer._id } : { customer: customer._id }), machineType: products[0].productType || machine.productType,
+      serviceProduct: machine.product || undefined, warrantyStatus, backOfficeOwner: 'VR Mobility Admin',
+      paymentStatus: warrantyStatus === 'Out-of-Warranty' ? 'Unpaid' : 'Not applicable',
+      ...(validLocation(serviceLocation) ? { serviceLocation: { latitude: Number(serviceLocation.latitude), longitude: Number(serviceLocation.longitude) } } : {}),
       affectedProducts: products.map(serviceProductSnapshot),
-      operatorName: req.body.operatorName, operatorMobile: req.body.operatorMobile, serviceAddress: req.body.serviceAddress,
+      operatorName: req.body.operatorName, operatorMobile: req.body.operatorMobile, serviceAddress: req.body.serviceAddress || installation?.siteAddress || customer.address,
       requestLocation: req.user.role === 'company-customer' ? req.user.scanLocation : undefined,
       issueCategory: req.body.issueCategory, description: req.body.description, errorCode: req.body.errorCode,
       photos: req.body.photos || [], complaintVideo: req.body.complaintVideo ? await verifyTicketVideo(customer._id, req.body.complaintVideo) : undefined, priority: req.body.priority || 'Medium',
@@ -709,7 +809,8 @@ router.get('/engineer/tickets', authenticate, allowRoles('engineer'), asyncHandl
   const items = await Ticket.find({ assignedEngineer: req.user.id }).select('+complaintVideo')
     .populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus')
     .populate('customer', 'name mobile address')
-    .sort({ updatedAt: -1 })
+    .populate('quotation', 'number')
+    .sort({ createdAt: -1, updatedAt: -1 })
     .lean();
   await attachTicketCustomers(items);
   res.json({ items: items.map(({ complaintVideo, ...ticket }) => ({ ...ticket, hasComplaintVideo: Boolean(complaintVideo) })) });
@@ -740,7 +841,10 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
     return res.status(409).json({ message: 'A service report cannot be added to a resolved or closed request.' });
   }
   const customer = ticket.salesCustomer ? await SalesCustomer.findById(ticket.salesCustomer) : await Customer.findById(ticket.customer);
-  const installation = await Installation.findOne({ machine: ticket.machine }).lean();
+  const [installation, machine] = await Promise.all([
+    Installation.findOne({ machine: ticket.machine }).lean(),
+    Machine.findById(ticket.machine).lean()
+  ]);
   const saved = installation?.serviceReport || {};
   const input = { ...req.body };
   let template;
@@ -753,7 +857,11 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
     template = { ...parsed.data, ticketNumber: ticket.ticketNumber };
   }
   const reportText = input.reportText || [`Diagnosis: ${input.diagnosis}`, `Work carried out: ${input.workDone}`, input.partsUsed && `Parts / consumables: ${input.partsUsed}`, input.followUp && `Follow-up: ${input.followUp}`].filter(Boolean).join('\n\n');
-  const location = input.latitude != null ? { latitude: Number(input.latitude), longitude: Number(input.longitude) } : customer?.location?.latitude != null && customer?.location?.longitude != null ? customer.location : installation?.location;
+  const visitLocation = input.latitude != null ? { latitude: Number(input.latitude), longitude: Number(input.longitude) } : null;
+  const hasCustomerLocation = customer?.location?.latitude != null && customer?.location?.longitude != null;
+  const location = visitLocation || (hasCustomerLocation ? customer.location : installation?.location);
+  const warrantyStatus = serviceWarrantyStatus(machine, machineWarranty(machine || {}));
+  if (machine?.product) ticket.serviceProduct = machine.product;
   ticket.serviceReport = {
     submittedByName: engineer.name, submittedBy: engineer._id, reportType: input.reportType || 'Service',
     ...Object.fromEntries(['ownerName', 'ownerMobile', 'managerName', 'managerMobile', 'state', 'district', 'city', 'pinCode'].map(key => [key, customer?.[key] || saved[key] || input[key] || undefined])),
@@ -765,14 +873,18 @@ router.post('/engineer/tickets/:id/report', authenticate, allowRoles('engineer')
     diagnosis: input.diagnosis, workDone: input.workDone, partsUsed: input.partsUsed, followUp: input.followUp, outcome: input.outcome,
     reportText, attendancePhoto: input.attendancePhoto, submittedAt: new Date()
   };
+  ticket.warrantyStatus = warrantyStatus;
+  if (visitLocation) ticket.serviceReport.location = visitLocation;
   if (input.outcome) {
-    const nextStatus = input.outcome === 'Resolved' ? 'Resolved' : 'In Progress';
+    const paidOutOfWarranty = warrantyStatus === 'Out-of-Warranty' && ticket.paymentStatus === 'Paid';
+    const nextStatus = input.outcome === 'Resolved' ? paidOutOfWarranty ? 'Closed' : 'Resolved' : 'In Progress';
     if (ticket.status !== nextStatus) {
       ticket.status = nextStatus;
       ticket.statusHistory.push({ status: nextStatus, note: input.followUp || '', changedBy: engineer.name, at: new Date() });
     }
     if (nextStatus === 'Resolved') ticket.resolutionNotes = input.workDone || reportText;
   }
+  await creditClosedServiceTicket(ticket, req.user.id);
   ticket.auditTrail.push({ action: 'service-report', message: `Service report submitted${input.outcome ? ': ' + input.outcome : ''}`, changedBy: engineer.name });
   await ticket.save();
   res.status(201).json({ ticket: { id: ticket.id, serviceReport: ticket.serviceReport } });
@@ -811,13 +923,17 @@ router.get('/tickets', authenticate, allowRoles('admin', 'service'), asyncHandle
   const { page, limit, skip } = pageQuery(req);
   const filter = {};
   if (req.query.status) filter.status = req.query.status;
+  if (['Low', 'Medium', 'High'].includes(req.query.priority)) filter.priority = req.query.priority;
+  if (['In-Warranty', 'Out-of-Warranty'].includes(req.query.warrantyStatus)) filter.warrantyStatus = req.query.warrantyStatus;
+  if (req.query.assignedEngineer === 'unassigned') filter.assignedEngineer = null;
+  else if (/^[a-f0-9]{24}$/i.test(String(req.query.assignedEngineer || ''))) filter.assignedEngineer = req.query.assignedEngineer;
   if (req.query.search) {
     const expression = searchRegex(req.query.search);
     const related = await relatedSearchIds(expression);
     filter.$or = [{ ticketNumber: expression }, { description: expression }, { machine: { $in: related.machines } }, { customer: { $in: related.customers } }];
   }
   const [items, total] = await Promise.all([
-    Ticket.find(filter).populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus').populate('customer', 'name mobile').populate('assignedTo', 'name').populate('assignedEngineer', 'name mobile').sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Ticket.find(filter).populate('machine', 'machineCode productType model serialNumber installationDate manufacturingDate coverageStatus').populate('customer', 'name mobile').populate('assignedTo', 'name').populate('assignedEngineer', 'name mobile').populate('serviceProduct', 'name serviceChargeSlabs calibrationCharge amcCharge serviceChargeTax').sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
     Ticket.countDocuments(filter)
   ]);
   await attachTicketCustomers(items);
@@ -827,18 +943,24 @@ router.get('/tickets', authenticate, allowRoles('admin', 'service'), asyncHandle
 router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
   const ticket = await Ticket.findById(req.params.id).select('+complaintVideo')
     .populate('machine', 'machineCode status productType model serialNumber createdAt')
-    .populate('customer', 'name mobile email address')
+    .populate('customer', 'name mobile email address location')
     .populate('assignedTo', 'name email role')
     .populate('assignedEngineer', 'name mobile')
+    .populate('serviceProduct', 'name serviceChargeSlabs calibrationCharge amcCharge serviceChargeTax')
+    .populate('quotation', 'number status')
     .lean();
   if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
   await attachTicketCustomers([ticket]);
   const [installation, customer, machineTickets] = await Promise.all([
-    Installation.findOne({ machine: ticket.machine._id }).select('engineerName installationDate siteAddress serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
-    Customer.findOne({ machine: ticket.machine._id }).select('name mobile email address purchaseDate dealer createdAt').lean(),
+    Installation.findOne({ machine: ticket.machine._id }).select('engineerName installationDate siteAddress location serialNumber model productType commissioningNotes photos checklist serviceReport.engineerRemark serviceReport.invoiceCopy').lean(),
+    Customer.findOne({ machine: ticket.machine._id }).select('name mobile email address location purchaseDate dealer createdAt').lean(),
     Ticket.find({ $or: [{ machine: ticket.machine._id }, { 'affectedProducts.machine': ticket.machine._id }] }).select('ticketNumber issueCategory priority status createdAt').sort({ createdAt: -1 }).limit(20).lean()
   ]);
   const { complaintVideo, ...ticketDetail } = ticket;
+  const savedLocation = validLocation(ticket.customer?.location) ? ticket.customer.location : installation?.location;
+  if (!validLocation(ticketDetail.serviceLocation) && validLocation(savedLocation)) {
+    ticketDetail.serviceLocation = { latitude: Number(savedLocation.latitude), longitude: Number(savedLocation.longitude) };
+  }
   res.json({
     ticket: { ...ticketDetail, hasComplaintVideo: Boolean(complaintVideo) },
     machineHistory: {
@@ -850,6 +972,59 @@ router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param(
   });
 }));
 
+router.post('/tickets/:id/quotation', authenticate, allowRoles('admin', 'service', 'engineer'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id).populate('serviceProduct', 'name make model specifications hsn itemCode unit serviceChargeTax');
+  if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
+  if (req.user.role === 'engineer') {
+    const activeEngineer = await Engineer.exists({ _id: req.user.id, active: true });
+    if (!activeEngineer || String(ticket.assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'You can create quotations only for tickets assigned to your engineer account.' });
+  }
+  if (ticket.warrantyStatus !== 'Out-of-Warranty') return res.status(409).json({ message: 'A paid-service quotation is only available for out-of-warranty tickets.' });
+  if (!ticket.serviceProduct || !Number(ticket.serviceChargeBase)) return res.status(409).json({ message: 'Assign this ticket with a valid customer location and active service rate before preparing a quotation.' });
+  if (ticket.quotation) {
+    const saved = await Quotation.findOne({ _id: ticket.quotation, deletedAt: null });
+    if (saved) return res.json(saved);
+  }
+  const CustomerModel = ticket.salesCustomer ? SalesCustomer : Customer;
+  const customerId = ticket.salesCustomer || ticket.customer;
+  const customer = await CustomerModel.findOne({ _id: customerId, deletedAt: null });
+  if (!customer) return res.status(409).json({ message: 'The ticket customer is no longer available for a quotation.' });
+  const clientId = `service-ticket-${ticket.id}`;
+  const existing = await Quotation.findOne({ salesperson: req.user.id, clientId });
+  if (existing) {
+    if (existing.deletedAt) return res.status(409).json({ message: 'This ticket quotation was deleted. Contact an administrator before creating another.' });
+    ticket.quotation = existing._id;
+    await ticket.save();
+    return res.json(existing);
+  }
+  const product = ticket.serviceProduct;
+  const taxRate = 18;
+  const lines = calculateQuotation([{
+    product: String(product._id), itemType: 'service', lineType: ticket.serviceChargeType || 'Service',
+    name: `Service call - ${ticket.ticketNumber}`, make: product.make, model: product.model,
+    specifications: product.specifications, hsn: product.hsn, itemCode: product.itemCode,
+    unit: product.unit || 'CALL', quantity: 1, unitPrice: Number(ticket.serviceChargeBase),
+    tax: taxRate, discount: 0, standardDiscount: 0
+  }]);
+  const validUntil = new Date(Date.now() + 30 * 86400000);
+  const record = await Quotation.create({
+    number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`,
+    clientId, salesperson: req.user.id, serviceTicket: ticket._id,
+    salespersonSnapshot: { name: req.user.name, email: req.user.email },
+    createdByRole: req.user.role, customer: customer._id,
+    customerType: ticket.salesCustomer ? 'crm' : 'registered',
+    customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(),
+    items: lines.items, totals: { ...lines, items: undefined },
+    validUntil, terms: `${ticket.serviceChargeType || 'Service'} call quotation for ${ticket.ticketNumber}${ticket.distanceKm != null ? ` for round-trip ${ticket.distanceKm} km (${ticket.distanceSlab || ''} slab)` : ''}. GST at ${taxRate}% applies as shown.`,
+    placeOfSupply: customer.state || '', standardDiscount: 0, discountPolicyVersion: 0,
+    approvalRequired: false
+  });
+  ticket.quotation = record._id;
+  ticket.auditTrail.push({ action: 'quotation', message: `Quotation ${record.number} prepared for out-of-warranty service`, changedBy: req.user.name });
+  await ticket.save();
+  res.status(201).json(record);
+}));
+
 router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
   param('id').isMongoId(),
   body('status').optional().isIn(['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed']),
@@ -857,13 +1032,82 @@ router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
   body('assignedEngineer').optional({ nullable: true }).isMongoId(),
   body('internalNote').optional().trim().isLength({ max: 2000 }),
   body('resolutionNotes').optional().trim().isLength({ max: 3000 }),
+  body('serviceAddress').optional().isString().trim().isLength({ max: 1000 }),
+  body('serviceLocation.latitude').optional().isFloat({ min: -90, max: 90 }),
+  body('serviceLocation.longitude').optional().isFloat({ min: -180, max: 180 }),
+  body().custom((_value, { req }) => {
+    const latitude = req.body.serviceLocation?.latitude;
+    const longitude = req.body.serviceLocation?.longitude;
+    if ((latitude != null) !== (longitude != null)) throw new Error('Provide both customer GPS coordinates together.');
+    return true;
+  }),
+  body('distanceOverrideKm').optional({ values: 'null' }).isFloat({ min: 0, max: 50000 }),
+  body('serviceChargeType').optional().isIn(['Service', 'Calibration']),
+  body('invoiceNumber').optional({ values: 'null' }).isString().trim().isLength({ max: 100 }),
+  body('invoiceDate').optional({ values: 'null' }).isISO8601(),
+  body('billedAmount').optional({ values: 'null' }).isFloat({ min: 0, max: 100000000 }),
+  body('paymentStatus').optional().isIn(['Unpaid', 'Paid']),
   validate
 ], asyncHandler(async (req, res) => {
   const ticket = await Ticket.findById(req.params.id);
   if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
   if (req.body.assignedTo && req.body.assignedEngineer) return res.status(422).json({ message: 'Assign this ticket to either a service user or a field engineer, not both.' });
+  const billingBefore = { invoiceNumber: ticket.invoiceNumber, invoiceDate: ticket.invoiceDate, billedAmount: ticket.billedAmount, paymentStatus: ticket.paymentStatus };
+  if (ticket.revenueCreditStatus === 'Credited' &&
+      ((req.body.invoiceNumber !== undefined && req.body.invoiceNumber !== ticket.invoiceNumber) ||
+       (req.body.invoiceDate !== undefined && String(new Date(req.body.invoiceDate)) !== String(ticket.invoiceDate)) ||
+       (req.body.billedAmount !== undefined && Number(req.body.billedAmount) !== Number(ticket.billedAmount)))) {
+    return res.status(409).json({ message: 'This service credit is finalized. Use a finance adjustment instead of changing its invoice.' });
+  }
+  const previousLocation = ticket.serviceLocation ? { latitude: Number(ticket.serviceLocation.latitude), longitude: Number(ticket.serviceLocation.longitude) } : null;
+  const serviceLocationChanged = req.body.serviceLocation && (
+    Number(req.body.serviceLocation.latitude) !== previousLocation?.latitude ||
+    Number(req.body.serviceLocation.longitude) !== previousLocation?.longitude
+  );
+  const distanceOverrideProvided = Object.hasOwn(req.body, 'distanceOverrideKm');
+  const nextDistanceOverride = req.body.distanceOverrideKm == null ? undefined : Number(req.body.distanceOverrideKm);
+  const distanceChanged = distanceOverrideProvided && nextDistanceOverride !== ticket.distanceOverrideKm;
+  const chargeTypeChanged = req.body.serviceChargeType !== undefined && req.body.serviceChargeType !== ticket.serviceChargeType;
+  const engineerChangeRequested = req.body.assignedEngineer !== undefined && String(req.body.assignedEngineer || '') !== String(ticket.assignedEngineer || '');
+  if (ticket.revenueCreditStatus === 'Credited' && (serviceLocationChanged || distanceChanged || chargeTypeChanged || engineerChangeRequested)) {
+    return res.status(409).json({ message: 'This service credit is finalized. Its engineer and pricing cannot be changed.' });
+  }
+  if (req.body.serviceAddress !== undefined) ticket.serviceAddress = req.body.serviceAddress.trim();
+  if (req.body.serviceLocation) ticket.serviceLocation = { ...ticket.serviceLocation?.toObject?.(), ...req.body.serviceLocation, latitude: Number(req.body.serviceLocation.latitude), longitude: Number(req.body.serviceLocation.longitude), verifiedBy: req.user.id, verifiedAt: new Date() };
+  if (distanceOverrideProvided) ticket.distanceOverrideKm = nextDistanceOverride;
+  if (req.body.serviceChargeType !== undefined) ticket.serviceChargeType = req.body.serviceChargeType;
+  if (req.body.paymentStatus !== undefined && ticket.warrantyStatus !== 'Out-of-Warranty') return res.status(422).json({ message: 'Payment tracking is available only for out-of-warranty service tickets.' });
+  if (ticket.paymentStatus === 'Paid' && req.body.paymentStatus === 'Unpaid') return res.status(409).json({ message: 'A paid service ticket cannot be marked unpaid. Record an adjustment through finance.' });
+  if (req.body.invoiceNumber !== undefined) ticket.invoiceNumber = req.body.invoiceNumber.trim();
+  if (req.body.invoiceDate !== undefined) ticket.invoiceDate = new Date(req.body.invoiceDate);
+  if (req.body.billedAmount !== undefined) {
+    ticket.billedAmount = Number(req.body.billedAmount);
+    const billed = calculateServiceTax(ticket.billedAmount, 18);
+    ticket.billedTax = billed.tax;
+    ticket.billedTotal = billed.total;
+  }
+  if (req.body.paymentStatus !== undefined) {
+    ticket.paymentStatus = req.body.paymentStatus;
+    ticket.paidAt = req.body.paymentStatus === 'Paid' ? ticket.paidAt || new Date() : undefined;
+  }
+  if (ticket.warrantyStatus === 'Out-of-Warranty' && ticket.paymentStatus === 'Paid') {
+    if (!ticket.invoiceNumber || !ticket.invoiceDate || !Number.isFinite(ticket.billedAmount)) return res.status(422).json({ message: 'Record the invoice number, invoice date and billed amount before marking this ticket paid.' });
+    const billed = calculateServiceTax(Number(ticket.billedAmount), 18);
+    ticket.billedTax = billed.tax;
+    ticket.billedTotal = billed.total;
+    if (ticket.serviceReport?.outcome === 'Resolved' && ticket.status !== 'Closed') req.body.status = 'Closed';
+  }
+  if (req.body.status === 'Closed') {
+    if (ticket.serviceReport?.outcome !== 'Resolved') return res.status(422).json({ message: 'Submit a resolved engineer service report before closing this ticket.' });
+    if (ticket.warrantyStatus === 'Out-of-Warranty' && ticket.paymentStatus !== 'Paid') return res.status(422).json({ message: 'An out-of-warranty ticket can be closed after payment is recorded.' });
+  }
   const auditEntries = [];
+  if (billingBefore.invoiceNumber !== ticket.invoiceNumber || String(billingBefore.invoiceDate || '') !== String(ticket.invoiceDate || '') ||
+      billingBefore.billedAmount !== ticket.billedAmount || billingBefore.paymentStatus !== ticket.paymentStatus) {
+    auditEntries.push({ action: 'billing', message: `Invoice ${ticket.invoiceNumber || 'not recorded'} · billed ${ticket.billedAmount ?? 'not recorded'} INR · payment ${ticket.paymentStatus}`, changedBy: req.user.name });
+  }
   let assignmentNotification;
+  let engineerAssignmentChanged = false;
   if (req.body.status && ticket.status !== req.body.status) {
     const previousStatus = ticket.status;
     ticket.status = req.body.status;
@@ -902,6 +1146,7 @@ router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
       if (!engineer) return res.status(422).json({ message: 'Choose an active field engineer to assign this ticket.' });
       const previousEngineer = ticket.assignedEngineer ? String(ticket.assignedEngineer) : '';
       ticket.assignedEngineer = engineer._id;
+      engineerAssignmentChanged = previousEngineer !== String(engineer._id);
       if (previousEngineer !== String(engineer._id)) {
         const assignedMachine = await Machine.findById(ticket.machine).select('machineCode').lean();
         if (!assignedMachine) return res.status(404).json({ message: 'The machine for this ticket could not be found.' });
@@ -930,6 +1175,10 @@ router.patch('/tickets/:id', authenticate, allowRoles('admin', 'service'), [
     if (ticket.resolutionNotes !== notes && notes) auditEntries.push({ action: 'resolution', message: 'Resolution notes updated', changedBy: req.user.name });
     ticket.resolutionNotes = notes;
   }
+  if (ticket.assignedEngineer && (engineerAssignmentChanged || serviceLocationChanged || distanceChanged || chargeTypeChanged || !ticket.serviceRate)) {
+    await calculateAssignedServiceRate(ticket, req.user.id);
+  }
+  await creditClosedServiceTicket(ticket, req.user.id);
   ticket.auditTrail.push(...auditEntries);
   await ticket.save();
   const [updated, notification] = await Promise.all([
@@ -1138,6 +1387,194 @@ router.get('/management-dashboard', authenticate, allowRoles('admin', 'service')
     sales: { available: true, message: 'Quotations and order amounts are available in the Sales module.' },
     revenue: { available: true, endpoint: '/api/finance/summary', message: 'Admin financial reporting uses recorded invoices, collections and approved staff expenses.' }
   });
+}));
+
+async function serviceRevenueRecords(query) {
+  const from = String(query.from || '');
+  const to = String(query.to || '');
+  if ((from && !isValidDateKey(from)) || (to && !isValidDateKey(to)) || (from && to && from > to)) {
+    throw Object.assign(new Error('Choose a valid service date range.'), { status: 422 });
+  }
+  if (query.engineer && !/^[a-f0-9]{24}$/i.test(String(query.engineer))) throw Object.assign(new Error('Choose a valid engineer.'), { status: 422 });
+  if (query.warranty && !['In-Warranty', 'Out-of-Warranty', 'AMC', 'Pending verification'].includes(query.warranty)) throw Object.assign(new Error('Choose a valid warranty filter.'), { status: 422 });
+  if (query.payment && !['Paid', 'Unpaid', 'Not applicable'].includes(query.payment)) throw Object.assign(new Error('Choose a valid payment filter.'), { status: 422 });
+  const start = from ? new Date(`${from}T00:00:00+05:30`) : null;
+  const end = to ? new Date(new Date(`${to}T00:00:00+05:30`).getTime() + 86400000) : null;
+  const ticketFilter = {};
+  if (query.engineer) ticketFilter.assignedEngineer = query.engineer;
+  if (query.warranty) ticketFilter.warrantyStatus = query.warranty;
+  if (query.payment) ticketFilter.paymentStatus = query.payment;
+  if (start || end) {
+    const dateRange = { ...(start ? { $gte: start } : {}), ...(end ? { $lt: end } : {}) };
+    ticketFilter.$or = [{ 'serviceReport.submittedAt': dateRange }, { createdAt: dateRange }];
+  }
+  const tickets = await Ticket.find(ticketFilter)
+    .populate('customer', 'name mobile address')
+    .populate('machine', 'machineCode productType model serialNumber')
+    .populate('assignedEngineer', 'name mobile')
+    .populate('serviceProduct', 'name make model')
+    .populate('quotation', 'number')
+    .sort({ createdAt: -1 }).limit(5001).lean();
+  await attachTicketCustomers(tickets);
+  const term = String(query.search || '').trim().slice(0, 120);
+  const expression = term ? searchRegex(term) : null;
+  const customerTerm = String(query.customer || '').trim().slice(0, 120);
+  const customerExpression = customerTerm ? searchRegex(customerTerm) : null;
+  const rows = tickets.map(ticket => ({
+    ticketNumber: ticket.ticketNumber,
+    date: ticket.serviceReport?.submittedAt || ticket.createdAt,
+    customerName: ticket.customer?.name || '—',
+    contact: ticket.operatorMobile || ticket.customer?.mobile || '—',
+    address: ticket.serviceAddress || ticket.customer?.address || '—',
+    machine: ticket.serviceProduct?.name || ticket.machine?.productType || ticket.machineType || '—',
+    machineCode: ticket.machine?.machineCode || '—',
+    serialNumber: ticket.machine?.serialNumber || ticketProductText(ticket, 'productNumber') || '—',
+    warrantyStatus: ticket.warrantyStatus || 'Pending verification',
+    distanceKm: ticket.distanceKm ?? '',
+    distanceSlab: ticket.distanceSlab || '—',
+    quotationNumber: ticket.quotation?.number || '—',
+    invoiceNumber: ticket.invoiceNumber || '—',
+    serviceCharge: ticket.warrantyStatus === 'Out-of-Warranty' ? (ticket.billedAmount ?? ticket.serviceChargeBase ?? 0) : (ticket.serviceChargeBase || 0),
+    gst: ticket.warrantyStatus === 'Out-of-Warranty' ? (ticket.billedTax ?? ticket.serviceChargeTax ?? 0) : (ticket.serviceChargeTax || 0),
+    total: ticket.warrantyStatus === 'Out-of-Warranty' ? (ticket.billedTotal ?? ticket.serviceChargeTotal ?? 0) : (ticket.serviceChargeTotal || 0),
+    paymentStatus: ticket.paymentStatus || 'Not applicable',
+    engineerCredit: ticket.revenueCreditAmount || 0,
+    engineerName: ticket.assignedEngineer?.name || '—',
+    engineerMobile: ticket.assignedEngineer?.mobile || ''
+  }));
+  const filtered = rows.filter(row =>
+    (!expression || expression.test([row.ticketNumber, row.customerName, row.contact, row.address, row.machine, row.machineCode, row.serialNumber, row.invoiceNumber, row.engineerName].join(' '))) &&
+    (!customerExpression || customerExpression.test(`${row.customerName} ${row.contact} ${row.address}`))
+  );
+  return filtered;
+}
+
+router.get('/admin/service-revenue', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
+  const rows = await serviceRevenueRecords(req.query);
+  if (rows.length > 5000) return res.status(413).json({ message: 'More than 5,000 service records match. Narrow the date range or filters.' });
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+  res.json({ items: rows.slice((page - 1) * limit, page * limit), total: rows.length, page, limit, pages: Math.ceil(rows.length / limit) });
+}));
+
+router.get('/admin/service-revenue/export', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
+  const rows = await serviceRevenueRecords(req.query);
+  if (rows.length > 5000) return res.status(413).json({ message: 'This export exceeds the 5,000-row limit. Narrow the filters and try again.' });
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = config.companyName;
+  const sheet = workbook.addWorksheet('Engineer Service Revenue');
+  sheet.columns = [
+    { header: 'Ticket number', key: 'ticketNumber', width: 20 }, { header: 'Date', key: 'date', width: 18 },
+    { header: 'Customer', key: 'customerName', width: 26 }, { header: 'Contact', key: 'contact', width: 18 },
+    { header: 'Address', key: 'address', width: 38 }, { header: 'Machine', key: 'machine', width: 24 },
+    { header: 'Machine QR', key: 'machineCode', width: 18 }, { header: 'Serial number', key: 'serialNumber', width: 20 },
+    { header: 'Warranty', key: 'warrantyStatus', width: 20 }, { header: 'Distance (km)', key: 'distanceKm', width: 15 },
+    { header: 'Distance slab', key: 'distanceSlab', width: 18 }, { header: 'Quotation number', key: 'quotationNumber', width: 20 }, { header: 'Invoice number', key: 'invoiceNumber', width: 20 },
+    { header: 'Engineer', key: 'engineerName', width: 22 }, { header: 'Service charge (INR)', key: 'serviceCharge', width: 20 },
+    { header: 'GST (INR)', key: 'gst', width: 16 }, { header: 'Total (INR)', key: 'total', width: 16 },
+    { header: 'Payment status', key: 'paymentStatus', width: 18 }, { header: 'Engineer credit (INR)', key: 'engineerCredit', width: 22 }
+  ];
+  sheet.views = [{ state: 'frozen', ySplit: 1 }];
+  sheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  sheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF07579E' } };
+  for (const row of rows) sheet.addRow({ ...row, date: row.date ? new Date(row.date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '' });
+  const buffer = await workbook.xlsx.writeBuffer();
+  res.set('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .set('Content-Disposition', 'attachment; filename="engineer-service-revenue.xlsx"')
+    .send(Buffer.from(buffer));
+}));
+
+async function engineerRevenueReport(month, engineerFilter) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const from = new Date(Date.UTC(year, monthNumber - 1, 1) - 330 * 60 * 1000);
+  const to = new Date(Date.UTC(year, monthNumber, 1) - 330 * 60 * 1000);
+  const [settings, engineers, tickets, credits] = await Promise.all([
+    ServiceOperationsSettings.findById('service-operations').lean(),
+    Engineer.find({ active: true, deletedAt: null }).select('name mobile monthlyRevenueTarget dailyCallTarget').sort({ name: 1 }).lean(),
+    Ticket.find({ 'serviceReport.submittedAt': { $gte: from, $lt: to }, assignedEngineer: { $ne: null }, ...(engineerFilter ? { assignedEngineer: engineerFilter } : {}) })
+      .select('ticketNumber assignedEngineer warrantyStatus paymentStatus billedAmount revenueCreditAmount serviceChargeBase serviceChargeTax serviceChargeTotal serviceReport.submittedAt status').lean(),
+    EngineerServiceCredit.find({ creditedAt: { $gte: from, $lt: to }, ...(engineerFilter ? { engineer: engineerFilter } : {}) })
+      .select('ticketNumber engineer creditType billedServiceAmount creditedAmount creditedAt').lean()
+  ]);
+  const defaultMonthlyTarget = settings?.defaultMonthlyRevenueTarget ?? 50000;
+  const defaultDailyTarget = settings?.defaultDailyCallTarget ?? 3;
+  const selectedEngineers = engineerFilter ? engineers.filter(engineer => String(engineer._id) === String(engineerFilter)) : engineers;
+  const rows = selectedEngineers.map(engineer => {
+    const calls = tickets.filter(ticket => String(ticket.assignedEngineer) === String(engineer._id));
+    const engineerCredits = credits.filter(credit => String(credit.engineer) === String(engineer._id));
+    const daily = new Map();
+    for (const ticket of calls) {
+      const key = istDateKey(ticket.serviceReport.submittedAt);
+      const entry = daily.get(key) || { date: key, calls: 0, actualBilled: 0, warrantyCredit: 0, creditedRevenue: 0, calculatedWarrantyCredit: 0, calculatedOowCharges: 0 };
+      entry.calls += 1;
+      if (ticket.warrantyStatus === 'In-Warranty') entry.calculatedWarrantyCredit += calculateWarrantyCredit(Number(ticket.serviceChargeBase || 0));
+      if (ticket.warrantyStatus === 'Out-of-Warranty') entry.calculatedOowCharges += Number(ticket.serviceChargeBase || 0);
+      daily.set(key, entry);
+    }
+    for (const credit of engineerCredits) {
+      const key = istDateKey(credit.creditedAt);
+      const entry = daily.get(key) || { date: key, calls: 0, actualBilled: 0, warrantyCredit: 0, creditedRevenue: 0, calculatedWarrantyCredit: 0, calculatedOowCharges: 0 };
+      if (credit.creditType === 'Out-of-Warranty') entry.actualBilled += Number(credit.billedServiceAmount || 0);
+      else entry.warrantyCredit += Number(credit.creditedAmount || 0);
+      entry.creditedRevenue += Number(credit.creditedAmount || 0);
+      daily.set(key, entry);
+    }
+    const actualBilled = engineerCredits.reduce((sum, credit) => sum + (credit.creditType === 'Out-of-Warranty' ? Number(credit.billedServiceAmount || 0) : 0), 0);
+    const warrantyCredit = engineerCredits.reduce((sum, credit) => sum + (credit.creditType === 'Warranty' ? Number(credit.creditedAmount || 0) : 0), 0);
+    const creditedRevenue = engineerCredits.reduce((sum, credit) => sum + Number(credit.creditedAmount || 0), 0);
+    const calculatedWarrantyCredit = calls.reduce((sum, ticket) => sum + (ticket.warrantyStatus === 'In-Warranty' ? calculateWarrantyCredit(Number(ticket.serviceChargeBase || 0)) : 0), 0);
+    const calculatedOowCharges = calls.reduce((sum, ticket) => sum + (ticket.warrantyStatus === 'Out-of-Warranty' ? Number(ticket.serviceChargeBase || 0) : 0), 0);
+    const monthlyTarget = Number(engineer.monthlyRevenueTarget ?? defaultMonthlyTarget);
+    const dailyCallTarget = Number(engineer.dailyCallTarget ?? defaultDailyTarget);
+    const closedCalls = calls.filter(ticket => ticket.status === 'Closed').length;
+    return {
+      engineerId: String(engineer._id), name: engineer.name, mobile: engineer.mobile,
+      monthlyTarget, dailyCallTarget, calls: calls.length, closedCalls,
+      actualBilled, warrantyCredit, creditedRevenue, calculatedWarrantyCredit, calculatedOowCharges, balance: Math.max(0, monthlyTarget - creditedRevenue),
+      targetProgress: monthlyTarget > 0 ? Math.min(100, creditedRevenue / monthlyTarget * 100) : 0,
+      daily: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date))
+    };
+  });
+  const totals = rows.reduce((value, row) => ({
+    calls: value.calls + row.calls, actualBilled: value.actualBilled + row.actualBilled,
+    warrantyCredit: value.warrantyCredit + row.warrantyCredit, creditedRevenue: value.creditedRevenue + row.creditedRevenue,
+    calculatedWarrantyCredit: value.calculatedWarrantyCredit + row.calculatedWarrantyCredit,
+    calculatedOowCharges: value.calculatedOowCharges + row.calculatedOowCharges
+  }), { calls: 0, actualBilled: 0, warrantyCredit: 0, creditedRevenue: 0, calculatedWarrantyCredit: 0, calculatedOowCharges: 0 });
+  return { month, defaults: { monthlyTarget: defaultMonthlyTarget, dailyCallTarget: defaultDailyTarget }, engineers: engineers.map(({ _id, name }) => ({ id: String(_id), name })), rows, totals };
+}
+
+router.get('/engineer/revenue', authenticate, allowRoles('engineer'), asyncHandler(async (req, res) => {
+  if (!(await Engineer.exists({ _id: req.user.id, active: true }))) return res.status(403).json({ message: 'Your engineer account is not active.' });
+  const month = String(req.query.month || istDateKey(new Date()).slice(0, 7));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(422).json({ message: 'Choose a valid reporting month.' });
+  const report = await engineerRevenueReport(month, req.user.id);
+  const [assignedCalls, pendingCalls, closedCalls] = await Promise.all([
+    Ticket.countDocuments({ assignedEngineer: req.user.id }),
+    Ticket.countDocuments({ assignedEngineer: req.user.id, status: { $nin: ['Resolved', 'Closed'] } }),
+    Ticket.countDocuments({ assignedEngineer: req.user.id, status: 'Closed' })
+  ]);
+  res.json({ ...report, assignedCalls, pendingCalls, closedCalls });
+}));
+
+router.get('/admin/engineer-revenue', authenticate, allowRoles('admin', 'service'), asyncHandler(async (req, res) => {
+  const month = String(req.query.month || istDateKey(new Date()).slice(0, 7));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(422).json({ message: 'Choose a valid reporting month.' });
+  if (req.query.engineer && !/^[a-f0-9]{24}$/i.test(String(req.query.engineer))) return res.status(422).json({ message: 'Choose a valid engineer.' });
+  res.json(await engineerRevenueReport(month, req.query.engineer || ''));
+}));
+
+router.patch('/admin/engineer-revenue/:id', authenticate, allowRoles('admin'), [
+  param('id').isMongoId(),
+  body('monthlyRevenueTarget').isFloat({ min: 0, max: 100000000 }),
+  body('dailyCallTarget').isInt({ min: 0, max: 10000 }),
+  validate
+], asyncHandler(async (req, res) => {
+  const engineer = await Engineer.findOneAndUpdate({ _id: req.params.id, active: true }, {
+    $set: { monthlyRevenueTarget: Number(req.body.monthlyRevenueTarget), dailyCallTarget: Number(req.body.dailyCallTarget) }
+  }, { new: true, runValidators: true }).select('name monthlyRevenueTarget dailyCallTarget');
+  if (!engineer) return res.status(404).json({ message: 'Active engineer not found.' });
+  res.json(engineer);
 }));
 
 router.get('/dashboard', authenticate, allowRoles('admin', 'service'), asyncHandler(async (_req, res) => {

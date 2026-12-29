@@ -34,3 +34,19 @@
 @container (min-width: 760px) {
   .pm-pricing-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+/* Compact Masters layout with a scrollable catalogue list */
+.masters-page .product-master { gap: 12px; }
+.masters-page .pm-heading h2 { margin: 0; font-size: 18px; letter-spacing: -.02em; }
+.pm-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pm-heading-actions .customer-import { position: relative; margin: 0; }
+.pm-heading-actions .customer-import-toolbar { margin: 0; }
+.pm-heading-actions .customer-import-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(560px, calc(100vw - 40px)); max-height: 70vh; overflow: auto; z-index: 30; background: var(--panel, #fff); box-shadow: 0 14px 40px #162b3d26; }
+.masters-page .pm-catalogue { padding: 16px; }
+.masters-page .pm-list-heading { margin-bottom: 12px; }
+.masters-page .pm-catalogue .table-scroll { max-height: min(58vh, 560px); overflow: auto; border: 1px solid var(--line, #e4ebf3); border-radius: 10px; }
+.masters-page .pm-catalogue .table-scroll thead th { position: sticky; top: 0; z-index: 1; }
+.masters-page .pm-catalogue td { padding-top: 9px; padding-bottom: 9px; }
+.masters-page .pm-catalogue td small { margin-top: 3px; }
+
+.pm-slab-group { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dce3e8; }
+.pm-slab-title { color: #33495c; font-size: 13px; font-weight: 600; }

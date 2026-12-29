@@ -12,6 +12,7 @@ import { orderTransactionsAvailable, orderDatabaseMessage } from './order-suppor
 import { customerValidators } from './customer-validation.js';
 import { point } from './customer-location.js';
 import { customerChange } from './customer-history.js';
+import { syncProductPricingSnapshot, syncRatesFromProduct } from './service-charge-migration.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,7 @@ import { body, param } from 'express-validator';
 import QRCode from 'qrcode';
 import { authenticate, asyncHandler, validate } from './middleware.js';
 import { User, Machine, Customer, Engineer, EngineerNotification } from './models.js';
-import { SalesCustomer, Product, Quotation, SalesOrder, SalesAudit, SalesRole } from './sales-models.js';
+import { SalesCustomer, Product, Quotation, SalesOrder, SalesAudit, SalesRole, VendorType, ServiceOperationsSettings, ServiceChargeRate, AmcChargePlan } from './sales-models.js';
 import { calculate, transitions } from './sales-domain.js';
 import { config } from './config.js';
 const router = Router();
@@ -41,6 +42,158 @@ const scope = req => req.salesUser.role === 'admin' ? {} : { salesperson: req.us
 const id = [param('id').isMongoId(), validate];
 const searchRegex = value => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 router.get('/access', asyncHandler(async (req, res) => { const role = await SalesRole.findOne({ name: req.salesUser.role }); res.json({ ...(req.salesUser.role === 'admin' ? { orderConversionAvailable: await orderTransactionsAvailable() } : {}), role: req.salesUser.role, permissions: req.salesUser.role === 'admin' ? ['view', 'create', 'edit', 'approve', 'export'] : [...new Set([...(role?.permissions || ['view', 'create', 'edit', 'export']), 'create'])] }); }));
+router.get('/service-operations-settings', admin, asyncHandler(async (_req, res) => {
+  const settings = await ServiceOperationsSettings.findById('service-operations').lean();
+  res.json(settings || { officeAddress: 'Thane, Maharashtra', officeLocation: { latitude: 19.2183, longitude: 72.9781 }, defaultMonthlyRevenueTarget: 50000, defaultDailyCallTarget: 3 });
+}));
+router.put('/service-operations-settings', admin, [
+  body('officeAddress').optional().isString().trim().isLength({ min: 5, max: 300 }),
+  body('officeLocation.latitude').isFloat({ min: -90, max: 90 }),
+  body('officeLocation.longitude').isFloat({ min: -180, max: 180 }),
+  body('defaultMonthlyRevenueTarget').isFloat({ min: 0, max: 100000000 }),
+  body('defaultDailyCallTarget').isInt({ min: 0, max: 10000 }),
+  validate
+], asyncHandler(async (req, res) => {
+  const settings = await ServiceOperationsSettings.findByIdAndUpdate('service-operations', {
+    $set: {
+      officeAddress: String(req.body.officeAddress || 'Thane, Maharashtra').trim(),
+      officeLocation: { latitude: Number(req.body.officeLocation.latitude), longitude: Number(req.body.officeLocation.longitude) },
+      defaultMonthlyRevenueTarget: Number(req.body.defaultMonthlyRevenueTarget),
+      defaultDailyCallTarget: Number(req.body.defaultDailyCallTarget),
+      updatedBy: req.user.id
+    }
+  }, { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true });
+  res.json(settings);
+}));
+router.get('/service-charge-rates', admin, asyncHandler(async (req, res) => {
+  const filter = {};
+  if (req.query.product) filter.product = req.query.product;
+  if (req.query.chargeType) filter.chargeType = req.query.chargeType;
+  if (['Active', 'Inactive'].includes(req.query.status)) filter.status = req.query.status;
+  const items = await ServiceChargeRate.find(filter).populate('product', 'name make model active').sort({ effectiveFrom: -1, createdAt: -1 }).limit(1000).lean();
+  res.json({ items });
+}));
+router.post('/service-charge-rates', admin, [
+  body('product').isMongoId(),
+  body('chargeType').isIn(['Service', 'Calibration']),
+  body('distanceSlab').isIn(['upto200', 'upto500', 'over500']),
+  body('amount').isFloat({ min: 0.01, max: 100000000 }),
+  body('effectiveFrom').isISO8601(),
+  validate
+], asyncHandler(async (req, res) => {
+  const product = await Product.findOne({ _id: req.body.product, active: true, itemType: { $ne: 'service' } });
+  if (!product) throw fail('Choose an active equipment product from Product Master.', 422);
+  const effectiveFrom = new Date(req.body.effectiveFrom);
+  if (await ServiceChargeRate.exists({ product: product._id, chargeType: req.body.chargeType, distanceSlab: req.body.distanceSlab, effectiveFrom })) throw fail('A rate for this product, type, slab and effective date already exists.', 409);
+  const record = await ServiceChargeRate.create({ product: product._id, chargeType: req.body.chargeType, distanceSlab: req.body.distanceSlab, amount: Number(req.body.amount), effectiveFrom, createdBy: req.user.id, updatedBy: req.user.id });
+  await syncProductPricingSnapshot(product._id);
+  await audit(req, 'service_charge_rate', record, 'create');
+  res.status(201).json(await ServiceChargeRate.findById(record._id).populate('product', 'name make model active'));
+}));
+router.patch('/service-charge-rates/:id', admin, id, [
+  body('amount').isFloat({ min: 0.01, max: 100000000 }),
+  body('effectiveFrom').isISO8601(),
+  body('status').isIn(['Active', 'Inactive']),
+  body('updatedAt').isISO8601(),
+  validate
+], asyncHandler(async (req, res) => {
+  const before = await ServiceChargeRate.findById(req.params.id);
+  if (!before) throw fail('Service charge rate not found.', 404);
+  if (String(before.updatedAt) !== String(new Date(req.body.updatedAt))) throw fail('This rate changed. Refresh before saving.', 409);
+  const effectiveFrom = new Date(req.body.effectiveFrom);
+  if (await ServiceChargeRate.exists({ _id: { $ne: before._id }, product: before.product, chargeType: before.chargeType, distanceSlab: before.distanceSlab, effectiveFrom })) throw fail('A rate for this product, type, slab and effective date already exists.', 409);
+  const record = await ServiceChargeRate.findOneAndUpdate({ _id: before._id, updatedAt: before.updatedAt }, {
+    $set: { amount: Number(req.body.amount), effectiveFrom, status: req.body.status, updatedBy: req.user.id }
+  }, { new: true, runValidators: true });
+  if (!record) throw fail('This rate changed. Refresh before saving.', 409);
+  await syncProductPricingSnapshot(record.product);
+  await audit(req, 'service_charge_rate', record, 'edit', before.toObject());
+  res.json(await ServiceChargeRate.findById(record._id).populate('product', 'name make model active'));
+}));
+router.get('/amc-charge-plans', admin, asyncHandler(async (req, res) => {
+  const filter = {};
+  if (req.query.product) filter.product = req.query.product;
+  if (req.query.distanceSlab) filter.distanceSlab = req.query.distanceSlab;
+  if (['Active', 'Inactive'].includes(req.query.status)) filter.status = req.query.status;
+  const items = await AmcChargePlan.find(filter).populate('product', 'name make model active').sort({ effectiveFrom: -1, createdAt: -1 }).limit(1000).lean();
+  res.json({ items });
+}));
+router.post('/amc-charge-plans', admin, [
+  body('product').isMongoId(),
+  body('plan').trim().notEmpty().isLength({ max: 120 }),
+  body('durationMonths').isInt({ min: 1, max: 120 }),
+  body('visits').isInt({ min: 0, max: 1000 }),
+  body('distanceSlab').optional().isIn(['upto200', 'upto500', 'over500']),
+  body('amount').isFloat({ min: 0.01, max: 100000000 }),
+  body('effectiveFrom').isISO8601(),
+  validate
+], asyncHandler(async (req, res) => {
+  const product = await Product.findOne({ _id: req.body.product, active: true, itemType: { $ne: 'service' } });
+  if (!product) throw fail('Choose an active equipment product from Product Master.', 422);
+  const plan = req.body.plan.trim();
+  const durationMonths = Number(req.body.durationMonths);
+  const distanceSlab = req.body.distanceSlab || 'upto200';
+  const effectiveFrom = new Date(req.body.effectiveFrom);
+  if (await AmcChargePlan.exists({ product: product._id, plan, durationMonths, distanceSlab, effectiveFrom })) throw fail('This AMC plan already has a rate for that effective date.', 409);
+  const record = await AmcChargePlan.create({ product: product._id, plan, durationMonths, visits: Number(req.body.visits), distanceSlab, amount: Number(req.body.amount), effectiveFrom, createdBy: req.user.id, updatedBy: req.user.id });
+  await syncProductPricingSnapshot(product._id);
+  await audit(req, 'amc_charge_plan', record, 'create');
+  res.status(201).json(await AmcChargePlan.findById(record._id).populate('product', 'name make model active'));
+}));
+router.patch('/amc-charge-plans/:id', admin, id, [
+  body('plan').trim().notEmpty().isLength({ max: 120 }),
+  body('durationMonths').isInt({ min: 1, max: 120 }),
+  body('visits').isInt({ min: 0, max: 1000 }),
+  body('distanceSlab').optional().isIn(['upto200', 'upto500', 'over500']),
+  body('amount').isFloat({ min: 0.01, max: 100000000 }),
+  body('effectiveFrom').isISO8601(),
+  body('status').isIn(['Active', 'Inactive']),
+  body('updatedAt').isISO8601(),
+  validate
+], asyncHandler(async (req, res) => {
+  const before = await AmcChargePlan.findById(req.params.id);
+  if (!before) throw fail('AMC charge plan not found.', 404);
+  if (String(before.updatedAt) !== String(new Date(req.body.updatedAt))) throw fail('This AMC plan changed. Refresh before saving.', 409);
+  const plan = req.body.plan.trim();
+  const durationMonths = Number(req.body.durationMonths);
+  const distanceSlab = req.body.distanceSlab || before.distanceSlab || 'upto200';
+  const effectiveFrom = new Date(req.body.effectiveFrom);
+  if (await AmcChargePlan.exists({ _id: { $ne: before._id }, product: before.product, plan, durationMonths, distanceSlab, effectiveFrom })) throw fail('This AMC plan already has a rate for that effective date.', 409);
+  const record = await AmcChargePlan.findOneAndUpdate({ _id: before._id, updatedAt: before.updatedAt }, {
+    $set: { plan, durationMonths, visits: Number(req.body.visits), distanceSlab, amount: Number(req.body.amount), effectiveFrom, status: req.body.status, updatedBy: req.user.id }
+  }, { new: true, runValidators: true });
+  if (!record) throw fail('This AMC plan changed. Refresh before saving.', 409);
+  await syncProductPricingSnapshot(record.product);
+  await audit(req, 'amc_charge_plan', record, 'edit', before.toObject());
+  res.json(await AmcChargePlan.findById(record._id).populate('product', 'name make model active'));
+}));
+router.get('/vendor-types', permit('view'), asyncHandler(async (_req, res) => res.json({ items: await VendorType.find().sort({ name: 1 }) })));
+const vendorCategoryParent = async parentId => {
+  if (!parentId) return null;
+  const parent = await VendorType.findById(parentId);
+  if (!parent || parent.parent) throw fail('Choose an existing vendor category as the parent.', 422);
+  return parent._id;
+};
+router.post('/vendor-types', admin, [body('name').trim().notEmpty().isLength({ max: 120 }), body('parent').optional({ nullable: true }).isMongoId(), validate], asyncHandler(async (req, res) => {
+  try { res.status(201).json(await VendorType.create({ name: req.body.name, parent: await vendorCategoryParent(req.body.parent), createdBy: req.user.id, updatedBy: req.user.id })); }
+  catch (error) { if (error.code === 11000) throw fail('Vendor type already exists.', 409); throw error; }
+}));
+router.patch('/vendor-types/:id', admin, id, [body('name').trim().notEmpty().isLength({ max: 120 }), body('active').optional().isBoolean(), body('parent').optional({ nullable: true }).isMongoId(), validate], asyncHandler(async (req, res) => {
+  try {
+    const record = await VendorType.findById(req.params.id);
+    if (!record) throw fail('Vendor category not found.', 404);
+    const parent = Object.hasOwn(req.body, 'parent') ? await vendorCategoryParent(req.body.parent) : record.parent;
+    if (parent && String(parent) === String(record._id)) throw fail('A vendor category cannot be its own subcategory.', 422);
+    if (parent && await VendorType.exists({ parent: record._id })) throw fail('A category with subcategories cannot be moved under another category.', 422);
+    record.name = req.body.name;
+    if (Object.hasOwn(req.body, 'parent')) record.parent = parent;
+    if (req.body.active !== undefined) record.active = req.body.active;
+    record.updatedBy = req.user.id;
+    await record.save();
+    res.json(record);
+  }
+  catch (error) { if (error.code === 11000) throw fail('Vendor type already exists.', 409); throw error; }
+}));
 router.get('/discount-exceptions', admin, asyncHandler(async(_req,res)=>res.json({items:await Quotation.find({deletedAt:null,approvalRequired:true,approvedBy:{$exists:false},status:{$nin:['Rejected','Expired','Converted to Order']},validUntil:{$gte:new Date()}}).sort({createdAt:-1}).limit(100)})));
 router.post('/quotations/:id/discount-approval', admin, id, [body('version').isInt({min:1}),validate], asyncHandler(async(req,res)=>{
  const before=await Quotation.findOne({_id:req.params.id,deletedAt:null}); if(!before) throw fail('Quotation not found.',404);
@@ -70,7 +223,7 @@ router.put('/policy', admin, [body('standardDiscount').isFloat({min:0,max:100}),
 router.get('/customers', permit('view'), asyncHandler(async (_req, res) => res.json({ items: await SalesCustomer.find({ deletedAt: null }).select('-changeHistory').sort({ createdAt: -1 }) })));
 const cv = [...customerValidators(), validate];
 function customerData(req) {
-  const fields = [...classificationFields, 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
+  const fields = [...classificationFields, 'partyType', 'vendorTypes', 'contacts', 'name', 'mobile', 'address', 'city', 'state', 'district', 'pinCode', 'ownerName', 'ownerMobile', 'managerSameAsOwner', 'managerName', 'managerMobile', 'source', 'location', 'competitorBrands'];
   if (req.salesUser.role === 'admin') fields.push('grade', 'creditDays', 'creditLimit', 'openingBalance', 'openingBalanceDate');
   return Object.fromEntries(fields.filter(k => req.body[k] !== undefined).map(k => [k, req.body[k]]));
 }
@@ -159,6 +312,7 @@ router.get('/products', permit('view'), asyncHandler(async (req, res) => {
 }));
 router.post('/products', admin, asyncHandler(async (req, res) => {
   const record = await Product.create({...productData(req.body),...await productClassification(req.body)});
+  await syncRatesFromProduct(record, req.user.id);
   await audit(req, 'product', record, 'create'); res.status(201).json(record);
 }));
 router.patch('/products/:id', admin, id, asyncHandler(async (req, res) => {
@@ -167,8 +321,12 @@ router.patch('/products/:id', admin, id, asyncHandler(async (req, res) => {
   if (!req.body.updatedAt) throw fail('Reload the product before editing.', 409);
   const values = {...productData(req.body),...await productClassification(req.body,before)};
   if (values.itemType !== (before.itemType || 'product')) throw fail('Item type cannot be changed after creation. Create a separate item.', 409);
+  const serviceChanged = JSON.stringify(values.serviceChargeSlabs) !== JSON.stringify(before.serviceChargeSlabs || {});
+  const calibrationChanged = JSON.stringify(values.calibrationChargeSlabs) !== JSON.stringify(before.calibrationChargeSlabs || {}) || Number(values.calibrationCharge || 0) !== Number(before.calibrationCharge || 0);
+  const amcChanged = JSON.stringify(values.amcChargeSlabs) !== JSON.stringify(before.amcChargeSlabs || {}) || Number(values.amcCharge || 0) !== Number(before.amcCharge || 0);
   const record = await Product.findOneAndUpdate({ _id: req.params.id, updatedAt: req.body.updatedAt }, { $set: values }, { new: true, runValidators: true });
   if (!record) throw fail('Product changed. Reload before editing stock or prices.', 409);
+  if (serviceChanged || calibrationChanged || amcChanged) await syncRatesFromProduct(record, req.user.id, { service: serviceChanged, calibration: calibrationChanged, amc: amcChanged });
   await audit(req, 'product', record, 'edit', before); res.json(record);
 }));
 router.get('/quotations', permit('view'), requireAccess('sales.quotations'), asyncHandler(async (req, res) => {

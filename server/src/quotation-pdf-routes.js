@@ -3,7 +3,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { body, param } from 'express-validator';
 import { authenticate, asyncHandler, validate } from './middleware.js';
-import { User, Customer } from './models.js';
+import { User, Customer, Engineer, Ticket } from './models.js';
 import { Product, Quotation, SalesCustomer } from './sales-models.js';
 import { cataloguePrice } from './product-data.js';
 import { calculate } from './sales-domain.js';
@@ -13,6 +13,16 @@ import template from '../../shared/quotation-template.json' with {type:'json'};
 const router=Router();
 const fail=(message,status=422)=>Object.assign(new Error(message),{status});
 router.use(['/quotations/:id/pdf','/quotation-preview'],authenticate,asyncHandler(async(req,_res,next)=>{
+  if(req.user.role==='engineer'){
+    const engineer=await Engineer.findOne({_id:req.user.id,active:true});
+    if(!engineer)throw fail('Your engineer account is not active.',403);
+    return next();
+  }
+  if(req.user.role==='service'){
+    const user=await User.findOne({_id:req.user.id,role:'service',active:{$ne:false},deletedAt:null});
+    if(!user)throw fail('Service access required.',403);
+    return next();
+  }
   const user=await User.findOne({_id:req.user.id,active:{$ne:false},deletedAt:null});
   if(!user||!['admin','sales'].includes(user.role))throw fail('Sales access required.',403);
   if(user.role!=='admin'){
@@ -22,10 +32,12 @@ router.use(['/quotations/:id/pdf','/quotation-preview'],authenticate,asyncHandle
   next();
 }));
 async function output(res,quote){const pdf=await createQuotationPdf(quote);res.set('Content-Type','application/pdf').set('Cache-Control','private, no-store').set('Content-Disposition',`inline; filename="estimate-${String(quote.number||'draft').replace(/[^A-Za-z0-9_-]/g,'')}.pdf"`).send(pdf);}
-router.get('/quotations/:id/pdf', requireAccess('sales.quotations'), [param('id').isMongoId(),validate],asyncHandler(async(req,res)=>{
+router.get('/quotations/:id/pdf', [param('id').isMongoId(),validate],asyncHandler(async(req,res)=>{
   const quote=await Quotation.findOne({_id:req.params.id,deletedAt:null,...(req.user.role==='sales'?{salesperson:req.user.id}:{})});
   if(!quote)throw fail('Quotation not found.',404);
-  if(req.user.role!=='admin'&&quote.approvalRequired&&!quote.approvedBy)throw fail('Admin must approve this discount before the quotation PDF can be generated.',403);
+  if(req.user.role==='engineer'&&!(await Ticket.exists({_id:quote.serviceTicket,assignedEngineer:req.user.id})))throw fail('You can download only quotations for your assigned service tickets.',403);
+  if(req.user.role==='sales'&&quote.approvalRequired&&!quote.approvedBy)throw fail('Admin must approve this discount before the quotation PDF can be generated.',403);
+  if(req.user.role==='engineer'&&quote.approvalRequired&&!quote.approvedBy)throw fail('Admin must approve this discount before the quotation PDF can be generated.',403);
   const value=quote.toObject();
   // Old quotations may predate catalogue-field snapshots. Only fill missing descriptive metadata, never prices.
   const products=await Product.find({_id:{$in:value.items.map(item=>item.product).filter(id=>mongoose.isValidObjectId(id))}}).select('hsn itemCode unit');

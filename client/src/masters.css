@@ -1,0 +1,97 @@
+.masters-page {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+}
+
+.masters-page-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding-bottom: 0;
+}
+
+.masters-page-heading h4 {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+
+.masters-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  margin: 2px 0 4px;
+  border-bottom: 1px solid #e3e9f1;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.masters-nav-link {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 7px 12px;
+  border-radius: 7px 7px 0 0;
+  color: #52657b;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.masters-nav-link:hover {
+  color: #145da0;
+  background: #f5f8fc;
+}
+
+.masters-nav-link.active {
+  color: #145da0;
+  background: #f5f8fc;
+}
+
+.masters-nav-link.active::after {
+  position: absolute;
+  right: 12px;
+  bottom: -1px;
+  left: 12px;
+  height: 2px;
+  background: #1769aa;
+  content: '';
+}
+
+.dark-mode .masters-nav {
+  border-color: #30363b;
+}
+
+.dark-mode .masters-nav-link {
+  color: #b1b8be;
+}
+
+.dark-mode .masters-nav-link:hover,
+.dark-mode .masters-nav-link.active {
+  color: #b9dcff;
+  background: #202529;
+}
+
+@media (max-width: 720px) {
+  .masters-page-heading h4 {
+    font-size: 20px;
+  }
+
+  .masters-nav {
+    scrollbar-width: none;
+  }
+
+  .masters-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .masters-nav-link {
+    padding: 7px 10px;
+    font-size: 0.8125rem;
+  }
+}

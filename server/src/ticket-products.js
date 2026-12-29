@@ -25,10 +25,10 @@ export async function serviceTicketSession(user, preferredMachine) {
 export async function attachTicketCustomers(tickets) {
   const ids = tickets.filter(ticket => ticket.salesCustomer).map(ticket => ticket.salesCustomer);
   if (!ids.length) return tickets;
-  const customers = await SalesCustomer.find({ _id: { $in: ids } }).select('name mobile email address');
+  const customers = await SalesCustomer.find({ _id: { $in: ids } }).select('name mobile email address location');
   for (const ticket of tickets) {
     const owner = customers.find(customer => String(customer._id) === String(ticket.salesCustomer));
-    if (owner) ticket.customer = { _id: owner._id, name: owner.name, mobile: owner.mobile, email: owner.email, address: owner.address };
+    if (owner) ticket.customer = { _id: owner._id, name: owner.name, mobile: owner.mobile, email: owner.email, address: owner.address, location: owner.location };
   }
   return tickets;
 }

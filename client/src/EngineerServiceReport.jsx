@@ -4,6 +4,7 @@ import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/
 import { Signature } from './CommissioningCertificate.jsx';
 import { uploadImage } from './api.js';
 import ServiceReportTemplate from './ServiceReportTemplate.jsx';
+import { captureLocation } from './location.js';
 
 function dateAndTime(date) {
   if (!date || !Number.isFinite(new Date(date).getTime())) return ['', ''];
@@ -20,6 +21,8 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
   const [stamp, setStamp] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [visitLocation, setVisitLocation] = useState(ticket.serviceReport?.location || null);
+  const [locating, setLocating] = useState(false);
   const [values, setValues] = useState(() => {
     const [receivedDate, receivedTime] = dateAndTime(ticket.createdAt);
     const [installationDate] = dateAndTime(ticket.machine?.installationDate);
@@ -60,7 +63,7 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
     try {
       const stampImage = stamp ? await uploadImage(stamp, token) : report?.template?.stamp;
       const { diagnosis, workDone, partsUsed, followUp, ...template } = values;
-      const saved = await onSubmit({ diagnosis, workDone, partsUsed, followUp: outcome === 'Resolved' ? '' : followUp, outcome, template: { ...template, stamp: stampImage } });
+      const saved = await onSubmit({ diagnosis, workDone, partsUsed, followUp: outcome === 'Resolved' ? '' : followUp, outcome, ...(visitLocation ? { latitude: visitLocation.latitude, longitude: visitLocation.longitude } : {}), template: { ...template, stamp: stampImage } });
       if (saved) { setStamp(null); setEditing(false); }
     } catch (exception) { setError(exception.message); }
     finally { setSaving(false); }
@@ -74,6 +77,7 @@ export default function EngineerServiceReport({ ticket, token, busy, onSubmit })
   </section></details>;
 
   return <details className="commissioning-disclosure service-report-disclosure"><summary>Service Report</summary><form className="engineer-service-report" onSubmit={submit}>
+    <div className="info-note engineer-visit-location"><span>{visitLocation ? `Visit check-in GPS captured (${visitLocation.latitude.toFixed(5)}, ${visitLocation.longitude.toFixed(5)}).` : 'Capture your location at the customer visit. Service pricing was set when the ticket was assigned.'}</span><button type="button" className="button button-outline button-sm" disabled={locating || busy || saving} onClick={async () => { setLocating(true); setError(''); try { setVisitLocation(await captureLocation()); } catch (exception) { setError(exception.message); } finally { setLocating(false); } }}>{locating ? 'Getting location…' : visitLocation ? 'Refresh visit location' : 'Capture visit location'}</button></div>
     <ServiceReportTemplate values={values} onChange={change} stampUrl={report?.template?.stamp?.url} onSign={setSigning} onStamp={setStamp} />
     <Dialog open={Boolean(signing)} onClose={() => setSigning('')} fullWidth maxWidth="sm">
       <DialogTitle>{signing === 'customerSignature' ? 'Customer signature' : 'Service engineer signature'}</DialogTitle>
