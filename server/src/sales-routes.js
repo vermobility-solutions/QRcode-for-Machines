@@ -424,8 +424,9 @@ router.post('/customers/:id/purchases', admin, id, [
     serialNumber: req.body.serialNumber?.trim(),
     modelNumber: req.body.modelNumber?.trim(),
     manufacturingDate: req.body.manufacturingDate || undefined, installationDate: req.body.installationDate || undefined, coverageStatus: req.body.coverageStatus || 'Warranty',
+    warrantyMonths: product.warrantyMonths,
     warrantyEndDate: req.body.warrantyEndDate ? new Date(req.body.warrantyEndDate) : undefined,
-    warrantyExpiryDate: machineWarranty(req.body).warrantyExpiryDate,
+    warrantyExpiryDate: machineWarranty({ ...req.body, warrantyMonths: product.warrantyMonths }).warrantyExpiryDate,
     createdBy: req.user.id
   });
   await customer.save();
@@ -639,7 +640,7 @@ router.post('/quotations', requireAccess('sales.quotations', 'edit'), [body('cli
     if (!mongoose.isValidObjectId(item.product)) throw fail('Invalid product.');
     const p = await Product.findOne({ _id: item.product, active: true });
     if (!p || (p.itemType !== 'service' && p.stock < item.quantity)) throw fail('Insufficient stock. Review the product master.');
-    lines.push({ product: String(p._id), itemType: p.itemType || 'product', name: p.name, make: p.make, model: p.model, specifications: p.specifications, hsn:p.hsn, itemCode:p.itemCode, unit:p.unit, quantity: item.quantity, unitPrice: cataloguePrice(p, item.quantity), tax: p.tax, discount: item.discount, standardDiscount: p.standardDiscount ?? policy.standardDiscount, discountRuleUpdatedAt: p.updatedAt });
+    lines.push({ product: String(p._id), itemType: p.itemType || 'product', name: p.name, make: p.make, model: p.model, specifications: p.specifications, hsn:p.hsn, itemCode:p.itemCode, unit:p.unit, quantity: item.quantity, unitPrice: cataloguePrice(p, item.quantity), tax: p.tax, discount: item.discount, standardDiscount: p.standardDiscount ?? policy.standardDiscount, warrantyMonths: p.warrantyMonths, discountRuleUpdatedAt: p.updatedAt });
   }
   let totals; try { totals = calculate(lines); } catch (error) { throw fail(error.message); }
   const record = await Quotation.create({ extendedWarranty: req.body.extendedWarranty === true, placeOfSupply:placeOfSupply(customer,req.body.placeOfSupply).label, approvalRequired: requiresDiscountApproval(lines, policy.standardDiscount), standardDiscount: policy.standardDiscount, discountPolicyVersion: policy.version, createdByRole: req.salesUser.role, number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`, clientId: req.body.clientId, salesperson: req.user.id, salespersonSnapshot: { name: req.salesUser.name, email: req.salesUser.email }, customer: customer._id, customerType, customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(), items: totals.items, totals: { ...totals, items: undefined }, validUntil: req.body.validUntil, terms: req.body.terms });
@@ -691,7 +692,7 @@ async function createQuotationOrder(req, approve = false) {
         const machineCode = randomUUID().replaceAll('-', '').toUpperCase();
           const qrUrl = companyQrUrl();
           const qrImage = await QRCode.toDataURL(qrUrl, { width: 512, margin: 2, errorCorrectionLevel: 'H' });
-          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, extendedWarranty: quote.extendedWarranty, product: p._id, purchaseDate: new Date(), manufacturingDate: p.manufacturingDate, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
+          const [m] = await Machine.create([{ machineCode, qrUrl, qrImage, extendedWarranty: quote.extendedWarranty, product: p._id, warrantyMonths: p.warrantyMonths, purchaseDate: new Date(), manufacturingDate: p.manufacturingDate, productType: item.name, model: item.model, ...(quote.customerType === 'registered' ? { registeredCustomer: quote.customer } : { salesCustomer: quote.customer }), salesperson: quote.salesperson, quotation: quote._id }], { session }); machines.push(m._id);
       }
     }
     [order] = await SalesOrder.create([{ extendedWarranty: quote.extendedWarranty, number: `SO-${quote.number}`, quotation: quote._id, customer: quote.customer, customerType: quote.customerType || 'crm', customerModel: CustomerModel.modelName, salesperson: quote.salesperson, machines, status: machines.length ? 'Awaiting installation' : 'Service order created', total: quote.totals.total }], { session });

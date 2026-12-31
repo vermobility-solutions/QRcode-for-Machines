@@ -12,7 +12,6 @@ import { machineWarranty } from './machine-warranty.js';
 import { uploadDirectory } from './storage.js';
 import { companyQrUrl, companyIdentities } from './company-routes.js';
 import { matchesPhone, matchesPhoneHash } from './customer-identity.js';
-import { SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
 import { calculate as calculateQuotation } from './sales-domain.js';
 import { AttendanceProfile } from './attendance-models.js';
 import { serviceTicketSession, serviceProductSnapshot, ticketProductText, attachTicketCustomers } from './ticket-products.js';
@@ -401,7 +400,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('location.latitude').isFloat({ min: -90, max: 90 }),
   body('location.longitude').isFloat({ min: -180, max: 180 }),
   body('invoiceNumber').optional().isString().trim().isLength({ max: 100 }),
-  body('invoiceDate').optional({ values: 'falsy' }).isISO8601({ strict: true }),
+  body('invoiceDate').isISO8601({ strict: true }).withMessage('Invoice date is required.'),
   body('installationPhoto.filename').isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('installationPhoto.url').isString().matches(/^\/uploads\/[a-f0-9]{32}\.(jpg|png|webp)$/),
   body('attendancePhoto.filename').if(body('attendancePhoto').exists()).isString().matches(/^[a-f0-9]{32}\.(jpg|png|webp)$/),
@@ -410,7 +409,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   body('invoiceCopy.url').optional().isString().matches(/^\/uploads\/[a-f0-9]{32}\.pdf$/),
   body('hardcopy').optional().isString().matches(/^[a-f0-9]{24}-[a-f0-9-]{36}\.(jpg|png|webp)$/),
   body('engineerRemark').if((_value, { req }) => req.user.role === 'engineer' || Boolean(req.body.engineerRemark)).isString().withMessage('Enter installation remarks.').bail().trim().notEmpty().withMessage('Enter installation remarks.').isLength({ max: 2000 }),
-  body('installationDate').optional().isISO8601({ strict: true }),
+  body('installationDate').isISO8601({ strict: true }).withMessage('Installation date is required.'),
   body('extendedWarranty').optional().custom(value => typeof value === 'boolean').withMessage('Choose Yes or No for extended warranty.'),
   body('customerRemark').optional().isString().trim().isLength({ max: 2000 }),
   body('reportText').optional({ values: 'falsy' }).isString().trim().isLength({ max: 5000 }),
@@ -423,6 +422,12 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   const warrantyFromSales = typeof machine.extendedWarranty === 'boolean';
   const hasExtendedWarranty = warrantyFromSales ? machine.extendedWarranty : req.body.extendedWarranty === true;
   if (machine.status !== 'generated') return res.status(409).json({ message: 'Installation has already been recorded for this machine.' });
+  const product = machine.product ? await Product.findById(machine.product).select('warrantyMonths').lean() : null;
+  const warrantyMonths = product?.warrantyMonths ?? null;
+  if (!Number.isInteger(warrantyMonths) || warrantyMonths < 1) return res.status(422).json({ message: 'This product has no warranty period configured. Add a warranty period in Product Master before installation.' });
+  const invoiceDate = machine.invoiceDate || req.body.invoiceDate;
+  const installationDate = req.body.installationDate;
+  if (new Date(installationDate) < new Date(invoiceDate)) return res.status(422).json({ message: 'Installation date cannot be before the invoice date.' });
   const order = await SalesOrder.findOne({ machines: machine._id }).select('engineer machines installationStatus');
   const assignedEngineer = machine.assignedEngineer || order?.engineer;
   if (req.user.role === 'engineer' && assignedEngineer && String(assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'This installation is assigned to another engineer.' });
@@ -438,7 +443,7 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   const certificate = certificateRequired || req.body.certificate !== undefined ? commissioningCertificate(req.body.certificate) : null;
   const installation = await Installation.create({
     machine: machine._id, engineer: req.user.role === 'engineer' ? req.user.id : undefined, engineerName: req.user.name,
-    installationDate: req.body.installationDate || new Date(), siteAddress: req.body.siteAddress, location: req.body.location,
+    installationDate: new Date(installationDate), invoiceDate: new Date(invoiceDate), warrantyMonths, warrantyExpiryDate: machineWarranty({ warrantyMonths, installationDate: new Date(installationDate), invoiceDate: new Date(invoiceDate) }).warrantyExpiryDate, siteAddress: req.body.siteAddress, location: req.body.location,
     customerName: linkedCustomer?.name || req.body.customerName, customerMobile: (linkedCustomer?.mobile || req.body.customerMobile).replace(/\D/g, ''),
     serialNumber: (engineerSubmission && machine.serialNumber) || req.body.serialNumber, model: (engineerSubmission && machine.model) || req.body.model, productType: (engineerSubmission && machine.productType) || req.body.productType,
     ...(certificate ? { hasCommissioningCertificate: true, commissioningCertificate: {
@@ -479,8 +484,13 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
   });
   if ((!engineerSubmission || !machine.invoiceNumber) && Object.hasOwn(req.body, 'invoiceNumber')) machine.invoiceNumber = req.body.invoiceNumber;
   if ((!engineerSubmission || !machine.invoiceDate) && Object.hasOwn(req.body, 'invoiceDate')) machine.invoiceDate = req.body.invoiceDate || null;
-  machine.installationDate = installation.installationDate;
   if (!engineerSubmission || !machine.modelNumber) machine.modelNumber = installation.model;
+  machine.warrantyMonths = warrantyMonths;
+  const instDate = new Date(installationDate);
+  const invDate = machine.invoiceDate || new Date(invoiceDate);
+  machine.installationDate = instDate;
+  machine.invoiceDate = invDate;
+  machine.warrantyExpiryDate = machineWarranty({ warrantyMonths, installationDate: instDate, invoiceDate: invDate }).warrantyExpiryDate;
   machine.installationStatus = 'Installed';
   machine.status = 'installed'; machine.serialNumber = installation.serialNumber; machine.model = installation.model; machine.productType = installation.productType;
   await machine.save();
@@ -489,9 +499,9 @@ router.post('/installations', authenticate, allowRoles('admin', 'service', 'engi
     const owner = await SalesCustomer.findOne({ _id: machine.salesCustomer, deletedAt: null, purchaseHistory: { $elemMatch: match } }).select('purchaseHistory');
     const purchase = owner?.purchaseHistory.find(item => String(item.product) === String(machine.product) && item.serialNumber === machine.serialNumber);
     if (purchase) {
-      const expiry = machineWarranty({ purchaseDate: purchase.purchaseDate, installationDate: installation.installationDate }).warrantyExpiryDate;
+      const expiry = machineWarranty({ warrantyMonths: machine.warrantyMonths, purchaseDate: purchase.purchaseDate, installationDate: installation.installationDate }).warrantyExpiryDate;
       await SalesCustomer.updateOne({ _id: owner._id, deletedAt: null, purchaseHistory: { $elemMatch: { _id: purchase._id, purchaseDate: purchase.purchaseDate } } }, {
-        $set: { 'purchaseHistory.$.installationDate': installation.installationDate, 'purchaseHistory.$.warrantyExpiryDate': expiry }
+        $set: { 'purchaseHistory.$.installationDate': installation.installationDate, 'purchaseHistory.$.warrantyMonths': machine.warrantyMonths, 'purchaseHistory.$.warrantyExpiryDate': expiry }
       });
     }
   }

@@ -8,7 +8,7 @@ import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router from '../src/routes.js';
 import { config } from '../src/config.js';
 import { Engineer, Machine, Installation, EngineerAttendanceRecord, User } from '../src/models.js';
-import { SalesCustomer } from '../src/sales-models.js';
+import { Product, SalesCustomer } from '../src/sales-models.js';
 
 test('installation persists selfie, GPS and owner-linked manager without creating daily attendance', { timeout: 120000 }, async () => {
   const database = await createMySqlFixture(); let server;
@@ -17,7 +17,8 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     await connectMySql(database.uri);
     const engineer = await Engineer.create({ name: 'Installer', mobile: '9000000071' });
     const customer = await SalesCustomer.create({ name: 'Workshop', mobile: '9000000072', address: 'Workshop road Thane', ownerName: 'Owner', ownerMobile: '9000000073', managerSameAsOwner: true, state: 'Maharashtra', district: 'Thane', city: 'Thane', pinCode: '400615', location: { latitude: 19.25, longitude: 72.95 } });
-    const machine = await Machine.create({ machineCode: 'INSTALLSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id });
+    const product = await Product.create({ name: 'Test lift', price: 1, stock: 10, warrantyMonths: 12 });
+    const machine = await Machine.create({ machineCode: 'INSTALLSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id, product: product._id });
     const app = express(); app.use(express.json()); app.use(router); app.use((e, _req, res, _next) => res.status(e.status || 500).json({ message: e.message }));
     server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const authorization = 'Bearer ' + jwt.sign({ id: engineer.id, role: 'engineer' }, config.jwtSecret);
@@ -41,10 +42,10 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     const photo = { filename: 'a'.repeat(32) + '.jpg', url: '/uploads/' + 'a'.repeat(32) + '.jpg' };
     const signature = [[[0.1, 0.2], [0.7, 0.5]]];
     const certificate = { certificateDate: '2026-12-03', commissioningTime: '14:30', phase: '1', supplyVoltage: '230', neutralEarthVoltage: '0', upsInstalled: 'yes', trainingGiven: 'yes', faqExplained: 'no', customerSigner: 'Customer signer', engineerSignature: signature, customerSignature: signature };
-    const body = { certificate, machineCode: machine.machineCode, serialNumber: 'SERIAL-1', customerName: 'Workshop', customerMobile: '9000000072', siteAddress: 'Updated workshop road Thane', productType: 'Lift', photos: [photo], installationPhoto: photo, attendancePhoto: photo, reportType: 'Installation', trainingRecipientName: 'Trainee', trainingRecipientMobile: '9000000074', ownerName: 'Owner Updated', ownerMobile: '9000000075', managerSameAsOwner: true, managerName: 'Ignore this', managerMobile: 'invalid', mechanicName: 'Mechanic', mechanicMobile: '9000000076', state: 'Maharashtra', district: 'Thane', city: 'Thane', pinCode: '400615', location: { latitude: 19.27, longitude: 72.96 }, engineerRemark: 'Installation checked.', extendedWarranty: false, reportText: 'Machine installed and training completed.' };
+    const body = { certificate, machineCode: machine.machineCode, serialNumber: 'SERIAL-1', invoiceDate: '2026-12-01', installationDate: '2026-12-04', customerName: 'Workshop', customerMobile: '9000000072', siteAddress: 'Updated workshop road Thane', productType: 'Lift', photos: [photo], installationPhoto: photo, attendancePhoto: photo, reportType: 'Installation', trainingRecipientName: 'Trainee', trainingRecipientMobile: '9000000074', ownerName: 'Owner Updated', ownerMobile: '9000000075', managerSameAsOwner: true, managerName: 'Ignore this', managerMobile: 'invalid', mechanicName: 'Mechanic', mechanicMobile: '9000000076', state: 'Maharashtra', district: 'Thane', city: 'Thane', pinCode: '400615', location: { latitude: 19.27, longitude: 72.96 }, engineerRemark: 'Installation checked.', extendedWarranty: false, reportText: 'Machine installed and training completed.' };
     assert.equal((await call('/installations', { ...body, location: undefined })).status, 422);
     assert.equal((await call('/installations', { ...body, attendancePhoto: { filename: 'invalid' } })).status, 422);
-    const optionalMachine = await Machine.create({ machineCode: 'OPTIONALSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id, extendedWarranty: true });
+    const optionalMachine = await Machine.create({ machineCode: 'OPTIONALSELFIE001', assignedEngineer: engineer._id, salesCustomer: customer._id, product: product._id, extendedWarranty: true });
     const optionalResult = await call('/installations', { ...body, machineCode: optionalMachine.machineCode, serialNumber: 'SERIAL-OPTIONAL', attendancePhoto: undefined, trainingRecipientName: undefined, trainingRecipientMobile: undefined, certificate: { ...certificate, trainingGiven: 'no' } });
     assert.equal(optionalResult.status, 201, optionalResult.data.message);
     const salesWarrantyInstallation = await Installation.findOne({ machine: optionalMachine._id });
@@ -63,6 +64,8 @@ test('installation persists selfie, GPS and owner-linked manager without creatin
     assert.equal(updatedCustomer.district, body.district);
     assert.equal(await SalesCustomer.countDocuments({}), 1, 'installation leaves the linked customer in place');
     const installation = await Installation.findOne({ machine: machine._id });
+    assert.equal(installation.warrantyMonths, 12);
+    assert.equal(installation.warrantyExpiryDate, '2027-12-04');
     assert.equal(installation.serviceReport.managerName, body.ownerName); assert.equal(installation.serviceReport.managerMobile, body.ownerMobile); assert.equal(installation.serviceReport.managerSameAsOwner, true);
     assert.equal(installation.serviceReport.attendancePhoto.url, photo.url); assert.equal(installation.location.latitude, 19.27);
     const saved = await call('/installations/' + installation.id + '/certificate', undefined, adminAuthorization);

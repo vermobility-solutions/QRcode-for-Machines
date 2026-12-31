@@ -18,9 +18,17 @@ test('expiry day is inclusive in IST and incomplete dates are clearly identified
  assert.equal(machineWarranty({}).warrantyExpiryDate,null);
  assert.equal(machineWarranty({invoiceDate:'invalid'}).warrantyExpiryDate,null);
 });
+test('configured product warranty uses the earlier of invoice plus one month and installation expiry',()=>{
+ const first=machineWarranty({warrantyMonths:24,invoiceDate:'2025-01-15',installationDate:'2025-03-01'},new Date('2026-01-01'));
+ assert.equal(first.warrantyExpiryDate,'2027-02-15');assert.equal(first.warrantyCalculationComplete,true);assert.equal(first.warrantyMonths,24);
+ const installationEarlier=machineWarranty({warrantyMonths:24,invoiceDate:'2025-03-01',installationDate:'2024-12-01'});
+ assert.equal(installationEarlier.warrantyExpiryDate,'2026-12-01');
+});
 test('machine mapping validates and preserves invoice fields',()=>{
  const fields={product:'123456789012345678901234',serialNumber:'SN-1',invoiceNumber:' INV-42 ',invoiceDate:'2026-11-30'};
  assert.equal(machineValues(fields).invoiceNumber,'INV-42');assert.equal(machineValues(fields).invoiceDate.toISOString().slice(0,10),'2026-11-30');
  assert.throws(()=>machineValues({...fields,invoiceDate:'2026-02-30'}));assert.throws(()=>machineValues({...fields,invoiceNumber:'X'.repeat(101)}));
+ assert.throws(()=>machineValues({...fields,coverageStatus:'AMC'}),/Installation date is required/);
+ assert.equal(machineValues({...fields,coverageStatus:'AMC',installationDate:'2026-12-01'}).coverageStatus,'AMC');
  assert.equal(Object.hasOwn(machineValues({product:fields.product,serialNumber:'OLD'}),'invoiceDate'),false);
 });

@@ -5,7 +5,7 @@ const optionalText = z.string().trim().max(4000).optional();
 const chargeSlabs = z.object({ upto200: amount.default(0), upto500: amount.default(0), over500: amount.default(0) });
 export const productInput = z.object({
   ...productResourceFields,
-  name: z.string().trim().min(1).max(200), category: z.string().trim().optional(), subCategory: z.string().trim().optional(), make: z.string().trim().max(200).default(''), model: z.string().trim().max(200).default(''),
+  name: z.string().trim().min(1).max(200), category: z.string().trim().nullable().optional(), subCategory: z.string().trim().nullable().optional(), make: z.string().trim().max(200).default(''), model: z.string().trim().max(200).default(''),
   itemType: z.enum(['product', 'service']).default('product'), hsn: z.string().trim().regex(/^\d{0,8}$/).default(''), itemCode: z.string().trim().max(80).default(''),
   specifications: optionalText, unit: z.string().trim().min(1).max(30).default('NOS'), secondaryUnit: z.string().trim().max(30).default(''), conversionFactor: z.coerce.number().positive().max(1000000).default(1),
   price: amount, salePrice: amount.optional(), salePriceIncludesTax: z.boolean().default(false), mrp: amount.default(0), discount: amount.default(0), discountType: z.enum(['percentage', 'amount']).default('percentage'),

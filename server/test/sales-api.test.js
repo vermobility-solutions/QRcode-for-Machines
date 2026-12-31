@@ -58,7 +58,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     const regEdit = await call(other, `/field/customers/registered/${registered.id}`, 'PATCH', { name: 'Updated registered', mobile: '9000000002', address: 'New registered workshop address', city: 'Pune', state: 'Maharashtra', pinCode: '411001', location: { latitude: 18.52, longitude: 73.85 }, version: 0 }); assert.equal(regEdit.status, 200); assert.deepEqual(regEdit.data.geoLocation.coordinates, [73.85, 18.52]); assert.equal(regEdit.data.geocodingStatus, 'located'); assert.equal(regEdit.data.city, 'Pune'); assert.equal(regEdit.data.state, 'Maharashtra'); assert.equal(regEdit.data.pinCode, '411001');
     assert.equal((await call(admin, `/field/customers/registered/${registered.id}/history`)).data.items[0].actorName, other.name);
     assert.equal((await call(engineer, '/field/customers')).data.items.find(i => i._id === registered.id).name, 'Updated registered');
-    const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L4', price: 100, stock: 2, tax: 18 });
+    const product = await Product.create({ name: 'Lift', make: 'VR1', model: 'L4', price: 100, stock: 2, tax: 18, warrantyMonths: 12 });
     const payload = { clientId: 'ba48b9b2-913d-4c8b-8341-576422ba48e5', customer: c.data._id, items: [{ product: product.id, quantity: 2, discount: 0, unitPrice: 1 }], validUntil: new Date(Date.now() + 86400000).toISOString(), terms: 'Test terms', extendedWarranty: true };
     assert.equal((await call(engineer, '/sales/quotations', 'POST', payload)).status, 403);
     assert.equal((await call(admin, '/sales/quotations', 'POST', { ...payload, extendedWarranty: 'yes' })).status, 422);
@@ -175,11 +175,12 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(sales, `/sales/customers/${createdCustomer.data._id}/purchases`, 'POST', { product: product.id, purchaseDate: '2024-01-15', quantity: 2, serialNumber: 'PAST-SERIAL', warrantyEndDate: '2026-01-15' })).status, 403);
     const mappedPurchase = await call(admin, `/sales/customers/${createdCustomer.data._id}/purchases`, 'POST', { product: product.id, purchaseDate: '2024-01-15', quantity: 2, serialNumber: 'PAST-SERIAL', warrantyEndDate: '2026-01-15' });
     assert.equal(mappedPurchase.status, 201); assert.equal(mappedPurchase.data.purchaseHistory[0].productName, 'Lift');
-    assert.equal(mappedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-01-15');
+    assert.equal(mappedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-02-15');
+    assert.equal(mappedPurchase.data.purchaseHistory[0].warrantyMonths, 12);
     const purchaseId = mappedPurchase.data.purchaseHistory[0]._id;
     const updatedPurchase = await call(admin, `/sales/customers/${createdCustomer.data._id}/purchases/${purchaseId}`, 'PATCH', { purchaseDate: '2025-01-15', installationDate: '2024-01-31' });
     assert.equal(updatedPurchase.status, 200, updatedPurchase.data.message);
-    assert.equal(updatedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-04-30');
+    assert.equal(updatedPurchase.data.purchaseHistory[0].warrantyExpiryDate, '2025-01-31');
     assert.equal(await Quotation.countDocuments(), quotesBeforePurchaseMap); assert.equal(await SalesOrder.countDocuments(), ordersBeforePurchaseMap);
     assert.equal((await call(admin, `/sales/customers/${createdCustomer.data._id}/qr-codes`)).status, 200);
     assert.deepEqual((await call(admin, `/sales/customers/${createdCustomer.data._id}/qr-codes`)).data.items, []);
@@ -245,7 +246,7 @@ test('separate sales login, shared directory, audited edits, read-only quotation
     assert.equal((await call(admin, deletePath, 'DELETE', { version: 1 })).status, 404);
     const richProduct = await call(admin, '/sales/products', 'POST', { name: 'Full catalogue item', make: 'VR1', model: 'P3', price: 1180, salePrice: 1180, salePriceIncludesTax: true, stock: 12, tax: 18, itemType: 'product', hsn: '8425', itemCode: 'ITEM-P3', unit: 'NOS', secondaryUnit: 'PCS', conversionFactor: 2, mrp: 1500, discount: 5, wholesalePrice: 944, wholesalePriceIncludesTax: true, minWholesaleQty: 5, purchasePrice: 600, stockValuePrice: 600, stockAsOf: '2026-11-03', minStock: 3, stockLocation: 'Pune warehouse', batch: 'B01' });
     assert.equal(richProduct.status, 201); assert.equal(richProduct.data.price, 1000); assert.equal(richProduct.data.salePrice, 1180); assert.equal(richProduct.data.secondaryUnit, 'PCS'); assert.equal(richProduct.data.stockLocation, 'Pune warehouse');
-    const richEdit = await call(admin, '/sales/products/' + richProduct.data._id, 'PATCH', { ...richProduct.data, mrp: 1600 }); assert.equal(richEdit.status, 200); assert.equal(richEdit.data.mrp, 1600); assert.equal(richEdit.data.price, 1000);
+    const richEdit = await call(admin, '/sales/products/' + richProduct.data._id, 'PATCH', { ...richProduct.data, mrp: 1600 }); assert.equal(richEdit.status, 200, richEdit.data.message); assert.equal(richEdit.data.mrp, 1600); assert.equal(richEdit.data.price, 1000);
     assert.equal((await call(admin, '/sales/products', 'POST', { name: 'Invalid discount', price: 10, stock: 1, discount: 101 })).status, 422);
     const serviceProduct = await call(admin, '/sales/products', 'POST', { name: 'Commissioning service', itemType: 'service', price: 1000, stock: 0, tax: 18 }); assert.equal(serviceProduct.status, 201);
     const serviceQuote = await call(sales, '/sales/quotations', 'POST', { ...directPayload, clientId: '29bb8d2f-20a8-4d15-b1c0-de9f0fb69291', items: [{ product: serviceProduct.data._id, quantity: 1, discount: 0 }] }); assert.equal(serviceQuote.status, 201); assert.equal(serviceQuote.data.items[0].itemType, 'service');

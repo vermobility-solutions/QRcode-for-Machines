@@ -51,7 +51,7 @@ export default function SalesWorkspace({ user, fieldMode = false, token, canEdit
   const approval = quote => quote.approvalStatus || (quote.approvedBy ? 'approved' : quote.approvalRequired ? 'pending' : 'not-required');
   const approvalBadge = quote => approval(quote) === 'pending' ? <span className="approval-badge approval-pending">Approval pending</span> : approval(quote) === 'approved' ? <span className="approval-badge approval-approved">Approved</span> : null;
   const admin = user.role === 'admin'; const selected = customers.find(c => c._id === draft.customer && (c.recordType || 'crm') === (draft.customerType || 'crm')); const sum = totals(draft.items);
-  const update = values => setDraft(d => ({ ...d, ...values, ...(values.items ? { items: values.items.map(item => { const p = products.find(p => p._id === item.product); const wholesale = p?.wholesalePrice > 0 && p?.minWholesaleQty > 0 && item.quantity >= p.minWholesaleQty; return { ...item, unitPrice: wholesale ? p.wholesalePrice / (p.wholesalePriceIncludesTax ? 1 + p.tax / 100 : 1) : p?.price ?? item.unitPrice }; }) } : {}) }));
+  const update = values => setDraft(d => ({ ...d, ...values, ...(values.items ? { items: values.items.map(item => { const p = products.find(p => p._id === item.product); const wholesale = p?.wholesalePrice > 0 && p?.minWholesaleQty > 0 && item.quantity >= p.minWholesaleQty; return { ...item, unitPrice: wholesale ? p.wholesalePrice / (p.wholesalePriceIncludesTax ? 1 + p.tax / 100 : 1) : p?.price ?? item.unitPrice, warrantyMonths: item.warrantyMonths ?? p?.warrantyMonths }; }) } : {}) }));
   useEffect(() => { localStorage.setItem(prefix + 'draft', JSON.stringify(draft)); }, [draft, prefix]);
   useEffect(() => { localStorage.setItem(prefix + 'queue', JSON.stringify(queue)); }, [queue, prefix]);
   async function load() {
@@ -62,7 +62,7 @@ export default function SalesWorkspace({ user, fieldMode = false, token, canEdit
     const results = await Promise.allSettled(['/field/customers', '/sales/products', '/sales/quotations', ...(admin ? ['/sales/orders'] : [])].map(p => request(p)));
     const setters = [setCustomers, setProducts, setQuotes, setOrders];
     results.forEach((r, i) => { if (r.status === 'fulfilled') { setters[i](r.value.items); if (i === 3) setOrderCount(r.value.total ?? r.value.items.length); if (i === 0) localStorage.setItem(prefix + 'customers', JSON.stringify(r.value.items));
-      if (i === 1) localStorage.setItem(prefix + 'products', JSON.stringify(r.value.items.map(({ preInstallationChecklist, packingList, documents, diagram, video, videoUrl, warrantyMonths, manufacturingDate, ...base }) => base))); } });
+      if (i === 1) localStorage.setItem(prefix + 'products', JSON.stringify(r.value.items.map(({ preInstallationChecklist, packingList, documents, diagram, video, videoUrl, manufacturingDate, ...base }) => base))); } });
     handoffsChecked = true;
     if (admin && results[3]?.status === 'rejected') setOrdersError(results[3].reason.message || 'Unable to load installation handoffs.');
     const failure = results.find(r => r.status === 'rejected'); if (failure) throw failure.reason;
@@ -97,7 +97,7 @@ export default function SalesWorkspace({ user, fieldMode = false, token, canEdit
       setMessage(`Synced ${record.number}. Review current prices before sending.`);
     } await load();
   }
-  function add(p) { const found = draft.items.find(i => i.product === p._id); if (p.itemType !== 'service' && (found?.quantity || 0) >= p.stock) { setMessage('No more stock available.'); return; } update({ items: found ? draft.items.map(i => i.product === p._id ? { ...i, quantity: i.quantity + 1 } : i) : [...draft.items, { product: p._id, name: p.name, make: p.make, model: p.model, specifications: p.specifications, unitPrice: p.price, tax: p.tax, discount: p.discountType === 'amount' ? (p.price ? Math.min(100, (p.discount || 0) / p.price * 100) : 0) : (p.discount || 0), quantity: 1 }] }); }
+  function add(p) { const found = draft.items.find(i => i.product === p._id); if (p.itemType !== 'service' && (found?.quantity || 0) >= p.stock) { setMessage('No more stock available.'); return; } update({ items: found ? draft.items.map(i => i.product === p._id ? { ...i, quantity: i.quantity + 1 } : i) : [...draft.items, { product: p._id, name: p.name, make: p.make, model: p.model, specifications: p.specifications, unitPrice: p.price, tax: p.tax, discount: p.discountType === 'amount' ? (p.price ? Math.min(100, (p.discount || 0) / p.price * 100) : 0) : (p.discount || 0), quantity: 1, warrantyMonths: p.warrantyMonths }] }); }
   useEffect(() => { if (quoteError) { quoteFeedback.current?.focus({ preventScroll: true }); quoteFeedback.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }, [quoteError]);
   async function submitQuote() {
     setBusy(true); setQuoteError(''); setQuoteSuccess('');

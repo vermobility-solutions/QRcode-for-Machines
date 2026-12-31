@@ -1,4 +1,4 @@
-import { machineWarranty } from './machine-warranty.js';
+import { amcExpiryDate, machineWarranty } from './machine-warranty.js';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -25,6 +25,7 @@ export function machineValues(input) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) throw fail(`Enter a valid ${key}.`);
     data[key] = new Date(date);
   }
+  if (data.coverageStatus === 'AMC' && !data.installationDate) throw fail('Installation date is required for AMC coverage.');
   if (data.manufacturingDate && data.purchaseDate && data.manufacturingDate > data.purchaseDate) throw fail('MFD cannot be after the purchase date.');
   return data;
 }
@@ -47,7 +48,7 @@ router.get('/machine-lookup', asyncHandler(async(req,res)=>{
 }));
 router.get('/customers/:type/:id/machines', asyncHandler(async (req, res) => {
   const customer = await customerFor(req.params.type, req.params.id);
-  res.json({ items: (await Machine.find(relation(req.params.type, customer)).select('product productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate invoiceNumber invoiceDate coverageStatus status machineCode').sort({ createdAt: -1 }).lean()).map(item => ({ ...item, ...(req.user.role === 'admin' ? machineWarranty(item) : {}) })), products: await Product.find({ active: true, itemType: { $ne: 'service' } }).select('name model itemCode').sort({ name: 1 }) });
+  res.json({ items: (await Machine.find(relation(req.params.type, customer)).select('product productType serialNumber model modelNumber purchaseDate manufacturingDate installationDate invoiceNumber invoiceDate warrantyMonths coverageStatus status machineCode amcExpiryDate').sort({ createdAt: -1 }).lean()).map(item => ({ ...item, ...(req.user.role === 'admin' ? machineWarranty(item) : {}), ...(req.user.role === 'admin' && item.amcExpiryDate ? { amcDaysRemaining: Math.max(0, (Date.parse(item.amcExpiryDate) - Date.now()) / 86400000) } : {}) })), products: await Product.find({ active: true, itemType: { $ne: 'service' } }).select('name model itemCode').sort({ name: 1 }) });
 }));
 async function saveMachine({ type, customer, input, actor, id }) {
   const data = machineValues(input);
@@ -56,7 +57,14 @@ async function saveMachine({ type, customer, input, actor, id }) {
   if (await Machine.exists({ serialNumber: data.serialNumber, ...(id ? { _id: { $ne: id } } : {}) })) throw fail('This serial number already belongs to a machine. Edit the existing machine instead.');
   const before = id ? await Machine.findOne({ _id: id, ...relation(type, customer) }) : null;
   if (id && !before) throw fail('Machine is not linked to this customer.');
-  const values = { ...data, productType: product.name, model: data.modelNumber || product.model, ...(type === 'crm' ? { salesCustomer: customer._id } : { registeredCustomer: customer._id }) };
+  const values = {
+    ...data,
+    warrantyMonths: product.warrantyMonths,
+    amcExpiryDate: data.coverageStatus === 'AMC' && data.installationDate ? amcExpiryDate({ installationDate: data.installationDate }) : null,
+    productType: product.name,
+    model: data.modelNumber || product.model,
+    ...(type === 'crm' ? { salesCustomer: customer._id } : { registeredCustomer: customer._id })
+  };
   // Imported history may record an installed machine without fabricating an engineer report.
   const machine = before ? Object.assign(before, values) : new Machine({ ...values, machineCode: randomUUID().replaceAll('-', '').toUpperCase(), qrUrl: companyQrUrl(), status: data.installationDate ? 'installed' : 'generated' });
   await machine.save();

@@ -48,6 +48,8 @@ const machineSchema = new Schema({
   productType: String, model: String, serialNumber: { type: String, index: true }
 }, { timestamps: true });
 machineSchema.add({ warrantyExpiryDate: { type: String, select: false } });
+machineSchema.add({ warrantyMonths: Number });
+machineSchema.add({ amcExpiryDate: Date });
 machineSchema.pre('save', function () { this.warrantyExpiryDate = machineWarranty(this).warrantyExpiryDate; });
 machineSchema.add({ extendedWarranty: Boolean, invoiceNumber: { type: String, maxlength: 100 }, invoiceDate: Date, product: { type: Schema.Types.ObjectId, ref: 'Product' }, purchaseDate: Date, modelNumber: String, manufacturingDate: Date, installationDate: Date, coverageStatus: { type: String, enum: ['Warranty', 'AMC', 'Out of Warranty'], default: 'Warranty' },
   qrImage: { type: String, maxlength: 200000 },
@@ -70,6 +72,9 @@ const installationSchema = new Schema({
   engineer: { type: Schema.Types.ObjectId, ref: 'Engineer' },
   engineerName: String,
   installationDate: { type: Date, required: true },
+  invoiceDate: Date,
+  warrantyMonths: Number,
+  warrantyExpiryDate: String,
   siteAddress: { type: String, required: true },
   location: { latitude: Number, longitude: Number },
   customerName: { type: String, required: true },

@@ -68,7 +68,7 @@ test('shared QR, multi-contact access, removal revocation, duplicate review, mac
     assert.equal((await call(operator,'/tickets/products')).data.items.length,1);
     assert.equal((await call(null,'/company/account')).status,401);
     customer.contacts=[];await customer.save();assert.equal((await call(operator,'/company/account')).status,403);assert.equal((await call(operator,'/tickets/products')).status,403);
-    const product=await Product.create({name:'Hydraulic lift',model:'L2',itemCode:'LIFT2',price:100,stock:5,tax:18});
+    const product=await Product.create({name:'Hydraulic lift',model:'L2',itemCode:'LIFT2',price:100,stock:5,tax:18,warrantyMonths:12});
     product.packingList = ['Spare cable'];
     product.documents = [{ type: 'User manual', name: 'Manual.pdf', file: randomUUID() + '.pdf' }, { type: 'Service/repair manual', name: 'Repair.pdf', file: randomUUID() + '.pdf' }, { type:'Maintenance schedule', name:'Schedule.pdf', file:randomUUID()+'.pdf', validUntil:'2027-12-31' }];
     const uploadForm = new FormData();

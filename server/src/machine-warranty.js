@@ -15,14 +15,24 @@ export function addWarrantyMonths(value, months) {
   return target.toISOString().slice(0, 10);
 }
 export function machineWarranty(machine, now = new Date()) {
-  const purchaseLimit = addWarrantyMonths(machine.purchaseDate, 12);
-  const installationLimit = addWarrantyMonths(machine.installationDate, 15);
-  const expiry = [purchaseLimit, installationLimit].filter(Boolean).sort()[0] || null;
-  const complete = Boolean(purchaseLimit && installationLimit);
+  const n = machine?.warrantyMonths;
+  const hasWarranty = Number.isInteger(n) && n > 0;
+  const installationLimit = addWarrantyMonths(machine?.installationDate, hasWarranty ? n : 15);
+  const invoiceDate = hasWarranty ? machine?.invoiceDate || machine?.purchaseDate : machine?.purchaseDate;
+  const invoiceLimit = addWarrantyMonths(invoiceDate, hasWarranty ? n + 1 : 12);
+  const expiry = [installationLimit, invoiceLimit].filter(Boolean).sort()[0] || null;
+  const complete = Boolean(installationLimit && invoiceLimit);
   return {
+    warrantyMonths: hasWarranty ? n : null,
     warrantyExpiryDate: expiry,
     warrantyDaysRemaining: expiry ? Math.max(0, (Date.parse(expiry) - Date.parse(dateKey(now))) / 86400000) : null,
     warrantyCalculationComplete: complete,
     warrantyStatus: expiry && dateKey(now) > expiry ? 'Expired' : complete ? 'Active' : 'Dates pending'
   };
+}
+
+export function amcExpiryDate(machine, now = new Date()) {
+  if (!machine?.installationDate) return null;
+  const duration = machine?.amcDurationMonths || 12;
+  return addWarrantyMonths(machine.installationDate, duration);
 }

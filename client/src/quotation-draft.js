@@ -3,6 +3,21 @@ export const quotationDefaultTerms = estimateTemplate.terms;
 export function quotationDefaultExpiry(now=Date.now()){const date=new Date(quotationToday(now)+'T12:00:00Z');const day=date.getUTCDate();date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()+estimateTemplate.validityMonths);const last=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate();date.setUTCDate(Math.min(day,last));return date.toISOString().slice(0,10);}
 export const quotationToday = (now = Date.now()) => new Date(now + 330 * 60000).toISOString().slice(0, 10);
 
+export function generateWarrantyText(items) {
+  const lines = [];
+  const seen = new Set();
+  for (const item of items) {
+    const n = item.warrantyMonths;
+    if (!n || !Number.isFinite(n) || n < 1) continue;
+    const key = `${item.name || item.product}:${n}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const prefix = item.name ? `${item.name}: ` : '';
+    lines.push(`${prefix}Product warranty: ${n} months from the date of installation or ${n + 1} months from the date of invoice, whichever is earlier.`);
+  }
+  return lines.join('\n');
+}
+
 export function quotationPayload(draft, customer, now = Date.now()) {
   if (!customer) throw new Error('Choose an existing customer before saving.');
   if (!Array.isArray(draft.items) || !draft.items.length) throw new Error('Add at least one product before saving the quotation.');
@@ -13,5 +28,8 @@ export function quotationPayload(draft, customer, now = Date.now()) {
     if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) throw new Error(`Enter a whole-number quantity from 1 to 100 for ${item.name || 'each product'}.`);
     if (!Number.isFinite(item.discount) || item.discount < 0 || item.discount > 100) throw new Error('Discount must be between 0 and 100%.');
   }
-  return { ...draft, customer: customer._id, customerType: customer.recordType || draft.customerType || 'crm', terms: draft.terms || '', validUntil: new Date(`${date}T23:59:59+05:30`).toISOString() };
+  const warrantyText = generateWarrantyText(draft.items);
+  const baseTerms = draft.terms || '';
+  const terms = warrantyText ? (baseTerms ? baseTerms + '\n' + warrantyText : warrantyText) : baseTerms;
+  return { ...draft, customer: customer._id, customerType: customer.recordType || draft.customerType || 'crm', terms, validUntil: new Date(`${date}T23:59:59+05:30`).toISOString() };
 }
