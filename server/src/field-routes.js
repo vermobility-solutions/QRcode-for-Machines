@@ -13,7 +13,7 @@ import jwt from 'jsonwebtoken';
 import { User, Engineer, Customer, Installation, Ticket, Machine } from './models.js';
 import { SalesCustomer, Quotation, SalesOrder } from './sales-models.js';
 import { CustomerVisit } from './customer-visit-model.js';
-import { phoneKey } from './qr/scan-service.js';
+import { customerDetails, phoneKey } from './qr/scan-service.js';
 import { config } from './config.js';
 import { authenticate, asyncHandler, validate } from './middleware.js';
 import { customerChange } from './customer-history.js';
@@ -233,6 +233,31 @@ router.get('/field/customers/:type/:id', identity, asyncHandler(async(req,res)=>
  if (crm && req.fieldUser.role === 'admin') output.purchaseHistory = (output.purchaseHistory || []).map(purchase => ({ ...purchase, ...machineWarranty(purchase) }));
  if (crm && req.fieldUser.role !== 'admin') for (const purchase of output.purchaseHistory || []) { delete purchase.warrantyEndDate; delete purchase.warrantyExpiryDate; }
  res.json({...output,recordType:req.params.type,version:crm?record.version:record.__v||0});
+}));
+router.get('/field/customers/:type/:id/nearby-history', identity, asyncHandler(async (req, res) => {
+  if (!['admin', 'sales', 'engineer'].includes(req.fieldUser.role)) throw fail('Customer history is available to salespeople and engineers.', 403);
+  const Model = req.params.type === 'crm' ? SalesCustomer : Customer;
+  const fields = req.params.type === 'crm' ? 'purchaseHistory' : 'purchaseDate productType model serialNumber machine';
+  const record = await Model.findOne({ _id: req.params.id, deletedAt: null }).select(fields);
+  if (!record) throw fail('Customer not found.', 404);
+  const details = await customerDetails(req.params.type, req.params.id, false, false);
+  const purchaseHistory = req.params.type === 'crm'
+    ? (record.purchaseHistory || []).map(item => ({
+      _id: String(item._id), productName: item.productName, make: item.make, model: item.model,
+      purchaseDate: item.purchaseDate, quantity: item.quantity, serialNumber: item.serialNumber,
+      modelNumber: item.modelNumber, installationDate: item.installationDate
+    }))
+    : record.purchaseDate || record.productType || record.serialNumber
+      ? [{
+        _id: String(record.machine || record._id), productName: record.productType || record.model || 'Machine',
+        model: record.model, purchaseDate: record.purchaseDate, quantity: 1, serialNumber: record.serialNumber
+      }]
+      : [];
+  res.set('Cache-Control', 'private, no-store').json({
+    customer: details.customer, purchaseHistory,
+    orders: details.orders.map(order => ({ _id: String(order._id), number: order.number, status: order.status, createdAt: order.createdAt })),
+    products: details.products, serviceHistory: details.serviceHistory
+  });
 }));
 router.patch('/field/customers/:type/:id', identity, [...customerValidators({ edit: true }), validate], asyncHandler(async (req, res) => {
   if ((await accessFor({ ...req.user, role: req.fieldUser.role }))['customer.edit'] !== 'edit') throw fail('You do not have permission to edit existing customers.', 403);

@@ -13,18 +13,21 @@ import { customerValidators } from './customer-validation.js';
 import { point } from './customer-location.js';
 import { customerChange } from './customer-history.js';
 import { syncProductPricingSnapshot, syncRatesFromProduct } from './service-charge-migration.js';
+import childPartImport from './child-part-import.js';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { body, param } from 'express-validator';
+import ExcelJS from 'exceljs';
 import QRCode from 'qrcode';
-import { authenticate, asyncHandler, validate } from './middleware.js';
+import { authenticate, asyncHandler, pageQuery, validate } from './middleware.js';
 import { User, Machine, Customer, Engineer, EngineerNotification } from './models.js';
-import { SalesCustomer, Product, Quotation, SalesOrder, SalesAudit, SalesRole, VendorType, ServiceOperationsSettings, ServiceChargeRate, AmcChargePlan } from './sales-models.js';
+import { SalesCustomer, Product, ChildPart, Quotation, SalesOrder, SalesAudit, SalesRole, VendorType, ServiceOperationsSettings, ServiceChargeRate, AmcChargePlan } from './sales-models.js';
 import { calculate, transitions } from './sales-domain.js';
 import { config } from './config.js';
 const router = Router();
 router.use('/products/import', productImport);
+router.use('/child-parts/import', childPartImport);
 const fail = (message, status = 422) => Object.assign(new Error(message), { status });
 const audit = (req, entity, record, action, before = null, session = null) => SalesAudit.create([{ entity, entityId: String(record._id), actor: req.user.id, action, before, after: record.toObject() }], { session });
 router.use(authenticate, asyncHandler(async (req, res, next) => {
@@ -41,6 +44,151 @@ const admin = (req, _res, next) => req.salesUser.role === 'admin' ? next() : nex
 const scope = req => req.salesUser.role === 'admin' ? {} : { salesperson: req.user.id };
 const id = [param('id').isMongoId(), validate];
 const searchRegex = value => new RegExp(String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+const partNumberKey = value => String(value || '').trim().toUpperCase();
+const childPartResponse = (part, isAdmin) => {
+  const item = part.toObject ? part.toObject() : part;
+  if (!isAdmin) delete item.purchasePrice;
+  delete item.partNumberKey;
+  return item;
+};
+const childPartPrice = value => value == null || (typeof value === 'string' && value.trim() === '') ? NaN : Number(value);
+const childPartInput = body => ({
+  partNumber: String(body.partNumber || '').trim(),
+  shortDescription: String(body.shortDescription || '').trim(),
+  longDescription: String(body.longDescription || '').trim(),
+  hsnCode: String(body.hsnCode || '').trim(),
+  purchasePrice: childPartPrice(body.purchasePrice),
+  distributorPrice: childPartPrice(body.distributorPrice),
+  salesPrice: childPartPrice(body.salesPrice),
+  taxRate: body.taxRate === '' || body.taxRate == null ? 18 : Number(body.taxRate),
+  products: [...new Set((Array.isArray(body.products) ? body.products : []).map(String))]
+});
+const childPartData = async (input, requireProduct = true) => {
+  if (!input.partNumber || input.partNumber.length > 100 || !input.shortDescription || input.shortDescription.length > 250 ||
+      input.longDescription.length > 4000 || !input.hsnCode || input.hsnCode.length > 30) {
+    throw fail('Enter a part number, short description and HSN code within the stated limits.');
+  }
+  if ([input.purchasePrice, input.distributorPrice, input.salesPrice].some(price => !Number.isFinite(price) || price < 0 || price > 100000000) ||
+      !Number.isFinite(input.taxRate) || input.taxRate < 0 || input.taxRate > 100) {
+    throw fail('Prices must be non-negative and tax rate must be between 0 and 100.');
+  }
+  if (requireProduct && !input.products.length) throw fail('Link this part to at least one product.');
+  if (input.products.some(product => !mongoose.isValidObjectId(product))) throw fail('Choose valid products.');
+  const products = input.products.length
+    ? await Product.find({ _id: { $in: input.products }, itemType: { $ne: 'service' } }).select('_id')
+    : [];
+  if (products.length !== input.products.length) throw fail('Choose existing equipment products from Product Master.');
+  return { ...input, products: products.map(product => product._id), partNumberKey: partNumberKey(input.partNumber) };
+};
+const childPartFilter = async (query, { paginate = false } = {}) => {
+  const filter = {};
+  if (query.product && !mongoose.isValidObjectId(query.product)) throw fail('Choose a valid product.');
+  const term = String(query.search || '').trim().slice(0, 100);
+  if (term) {
+    const regex = searchRegex(term);
+    const matchingProducts = await Product.find({ $or: [{ name: regex }, { itemCode: regex }, { make: regex }, { model: regex }] }).select('_id').lean();
+    filter.$or = [
+      { partNumber: regex }, { shortDescription: regex }, { longDescription: regex }, { hsnCode: regex },
+      ...(matchingProducts.length ? [{ products: { $in: matchingProducts.map(product => product._id) } }] : [])
+    ];
+  }
+  if (query.product && mongoose.isValidObjectId(query.product)) filter.products = query.product;
+  const paging = paginate ? pageQuery({ query }) : null;
+  const [items, total] = await Promise.all([
+    ChildPart.find(filter).populate('products', 'name itemCode make model active').sort({ partNumber: 1, _id: 1 })
+      .skip(paging?.skip || 0).limit(paging?.limit || 0).lean(),
+    ChildPart.countDocuments(filter)
+  ]);
+  return { items, total, paging };
+};
+router.get('/child-parts/products', permit('view'), requireAccess('parts.master'), asyncHandler(async (_req, res) => {
+  const products = await Product.find({ itemType: { $ne: 'service' } }).select('name itemCode make model active').sort({ name: 1, make: 1, model: 1 }).lean();
+  res.json({ items: products });
+}));
+router.get('/child-parts', permit('view'), requireAccess('parts.master'), asyncHandler(async (req, res) => {
+  const { items, total, paging } = await childPartFilter(req.query, { paginate: true });
+  res.json({
+    items: items.map(item => childPartResponse(item, req.salesUser.role === 'admin')),
+    total, page: paging.page, limit: paging.limit
+  });
+}));
+router.get('/child-parts/export', permit('export'), requireAccess('parts.master'), asyncHandler(async (req, res) => {
+  const { items } = await childPartFilter(req.query);
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Child Parts');
+  const isAdmin = req.salesUser.role === 'admin';
+  const columns = [
+    ...(isAdmin ? [{ header: 'Purchase Price', key: 'purchasePrice' }] : []),
+    { header: 'Part Number', key: 'partNumber' }, { header: 'Short Description', key: 'shortDescription' },
+    { header: 'Long Description', key: 'longDescription' }, { header: 'HSN Code', key: 'hsnCode' },
+    { header: 'Distributor Price', key: 'distributorPrice' }, { header: 'Sales Price', key: 'salesPrice' },
+    { header: 'Tax Rate', key: 'taxRate' }, { header: 'Products', key: 'products' }
+  ];
+  sheet.columns = columns.map(column => ({ ...column, width: column.key === 'longDescription' ? 40 : 24 }));
+  sheet.getRow(1).font = { bold: true };
+  for (const part of items) sheet.addRow({
+    ...part,
+    products: (part.products || []).map(product => product.itemCode || product.name).join(', ')
+  });
+  const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+  res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').attachment('child-parts.xlsx').send(buffer);
+}));
+router.post('/child-parts', admin, asyncHandler(async (req, res) => {
+  const data = await childPartData(childPartInput(req.body));
+  if (await ChildPart.exists({ partNumberKey: data.partNumberKey })) throw fail('A part with this part number already exists.', 409);
+  let part;
+  try { part = await ChildPart.create(data); }
+  catch (error) { if (error.code === 11000) throw fail('A part with this part number already exists.', 409); throw error; }
+  await audit(req, 'child_part', part, 'create');
+  const populated = await ChildPart.findById(part._id).populate('products', 'name itemCode make model active');
+  res.status(201).json(childPartResponse(populated, true));
+}));
+router.patch('/child-parts/:id', admin, id, asyncHandler(async (req, res) => {
+  const before = await ChildPart.findById(req.params.id);
+  if (!before) throw fail('Child part not found.', 404);
+  const data = await childPartData(childPartInput(req.body));
+  const duplicate = await ChildPart.findOne({ partNumberKey: data.partNumberKey, _id: { $ne: before._id } });
+  if (duplicate) throw fail('A part with this part number already exists.', 409);
+  const part = await ChildPart.findOneAndUpdate({ _id: before._id, updatedAt: before.updatedAt }, { $set: data }, { new: true, runValidators: true });
+  if (!part) throw fail('This part changed. Refresh before saving.', 409);
+  await audit(req, 'child_part', part, 'edit', before.toObject());
+  const populated = await ChildPart.findById(part._id).populate('products', 'name itemCode make model active');
+  res.json(childPartResponse(populated, true));
+}));
+router.post('/child-parts/:id/products/:productId', admin, [
+  param('id').isMongoId(), param('productId').isMongoId(), validate
+], asyncHandler(async (req, res) => {
+  const before = await ChildPart.findById(req.params.id);
+  if (!before) throw fail('Child part not found.', 404);
+  const product = await Product.findOne({ _id: req.params.productId, itemType: { $ne: 'service' } }).select('_id');
+  if (!product) throw fail('Choose an existing equipment product from Product Master.', 404);
+  if (before.products.some(id => String(id) === req.params.productId)) throw fail('This part is already linked to that product.', 409);
+  const part = await ChildPart.findOneAndUpdate(
+    { _id: before._id, updatedAt: before.updatedAt, products: { $ne: product._id } },
+    { $addToSet: { products: product._id } },
+    { new: true, runValidators: true }
+  );
+  if (!part) throw fail('This part changed. Refresh before linking it.', 409);
+  await audit(req, 'child_part', part, 'link_product', before.toObject());
+  const populated = await ChildPart.findById(part._id).populate('products', 'name itemCode make model active');
+  res.json(childPartResponse(populated, true));
+}));
+router.delete('/child-parts/:id/products/:productId', admin, [
+  param('id').isMongoId(), param('productId').isMongoId(), validate
+], asyncHandler(async (req, res) => {
+  const before = await ChildPart.findById(req.params.id);
+  if (!before) throw fail('Child part not found.', 404);
+  if (!before.products.some(product => String(product) === req.params.productId)) throw fail('This part is not linked to that product.', 404);
+  const part = await ChildPart.findOneAndUpdate(
+    { _id: before._id, updatedAt: before.updatedAt },
+    { $pull: { products: req.params.productId } },
+    { new: true, runValidators: true }
+  );
+  if (!part) throw fail('This part changed. Refresh before saving.', 409);
+  await audit(req, 'child_part', part, 'unlink_product', before.toObject());
+  const populated = await ChildPart.findById(part._id).populate('products', 'name itemCode make model active');
+  res.json(childPartResponse(populated, true));
+}));
 router.get('/access', asyncHandler(async (req, res) => { const role = await SalesRole.findOne({ name: req.salesUser.role }); res.json({ ...(req.salesUser.role === 'admin' ? { orderConversionAvailable: await orderTransactionsAvailable() } : {}), role: req.salesUser.role, permissions: req.salesUser.role === 'admin' ? ['view', 'create', 'edit', 'approve', 'export'] : [...new Set([...(role?.permissions || ['view', 'create', 'edit', 'export']), 'create'])] }); }));
 router.get('/service-operations-settings', admin, asyncHandler(async (_req, res) => {
   const settings = await ServiceOperationsSettings.findById('service-operations').lean();

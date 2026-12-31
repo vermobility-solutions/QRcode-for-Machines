@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { MapPin, Navigation, Phone } from 'lucide-react';
+import { ClipboardList, History, MapPin, Navigation, Phone, ShoppingBag, X } from 'lucide-react';
 import { request } from './api.js';
 import './nearby.css';
+
+const date = value => value ? new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—';
 
 export default function NearbyCustomers({ token }) {
   const [radius, setRadius] = useState('10000');
@@ -14,12 +16,44 @@ export default function NearbyCustomers({ token }) {
   const [manualLat, setManualLat] = useState('');
   const [manualLng, setManualLng] = useState('');
   const [manualPosition, setManualPosition] = useState(null);
+  const [historyCustomer, setHistoryCustomer] = useState(null);
+  const [historyData, setHistoryData] = useState(null);
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (!historyCustomer) return undefined;
+    const controller = new AbortController();
+    setHistoryData(null);
+    setHistoryError('');
+    setHistoryLoading(true);
+    request(`/field/customers/${historyCustomer.recordType}/${historyCustomer._id}/nearby-history`, {
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${token}` }
+    }).then(result => {
+      if (!controller.signal.aborted) setHistoryData(result);
+    }).catch(e => {
+      if (!controller.signal.aborted) setHistoryError(e.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setHistoryLoading(false);
+    });
+    return () => controller.abort();
+  }, [historyCustomer, token]);
+
+  useEffect(() => {
+    if (!historyCustomer) return undefined;
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') setHistoryCustomer(null);
+    }
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [historyCustomer]);
 
   function locate() {
     setError('');
@@ -192,7 +226,7 @@ export default function NearbyCustomers({ token }) {
 
       {data && (
         <>
-          <p role="status">
+          <p className="nearby-results-count" role="status">
             {data.items.length} customers within {Number(radius) / 1000} km
             {data.limited ? ' · Showing the nearest 100' : ''}
           </p>
@@ -212,9 +246,9 @@ export default function NearbyCustomers({ token }) {
                       : `${(c.distanceMeters / 1000).toFixed(1)} km`}
                   </b>
                 </div>
-                <p>{c.address || 'No address recorded'}</p>
+                <p className="nearby-address">{c.address || 'No address recorded'}</p>
                 {c.productType && (
-                  <p>{c.productType} {c.model} {c.serialNumber}</p>
+                  <p className="nearby-machine">{[c.productType, c.model, c.serialNumber].filter(Boolean).join(' · ')}</p>
                 )}
                 <div className="nearby-actions">
                   <a
@@ -231,6 +265,9 @@ export default function NearbyCustomers({ token }) {
                   >
                     <Navigation size={16} />Directions
                   </a>
+                  <button type="button" className="button button-outline" onClick={() => setHistoryCustomer(c)}>
+                    <History size={16} />View history
+                  </button>
                 </div>
               </article>
             ))}
@@ -242,6 +279,47 @@ export default function NearbyCustomers({ token }) {
           )}
         </>
       )}
+      {historyCustomer && <div className="nearby-history-backdrop" role="presentation" onMouseDown={event => {
+        if (event.target === event.currentTarget) setHistoryCustomer(null);
+      }}>
+        <section className="nearby-history-dialog" role="dialog" aria-modal="true" aria-labelledby="nearby-history-title">
+          <header className="nearby-history-heading">
+            <div><span className="eyebrow">CUSTOMER HISTORY</span><h2 id="nearby-history-title">{historyCustomer.name}</h2>
+              <p>{historyCustomer.mobile}{historyCustomer.address ? ` · ${historyCustomer.address}` : ''}</p></div>
+            <button type="button" className="icon-button" aria-label="Close customer history" autoFocus onClick={() => setHistoryCustomer(null)}><X size={19} /></button>
+          </header>
+          {historyLoading && <p className="nearby-history-state" role="status">Loading customer history…</p>}
+          {historyError && <div className="alert-error" role="alert">{historyError}</div>}
+          {historyData && <div className="nearby-history-columns">
+            <section className="nearby-history-section">
+              <header><ShoppingBag size={18} /><h3>Purchase history</h3></header>
+              {historyData.purchaseHistory.length || historyData.products.length || historyData.orders.length ? <>
+                {historyData.purchaseHistory.map(item => <article className="nearby-history-entry" key={item._id}>
+                  <b>{item.productName} · Qty {item.quantity}</b>
+                  <span>{date(item.purchaseDate)}{item.serialNumber ? ` · S/N ${item.serialNumber}` : ''}{item.modelNumber ? ` · Model ${item.modelNumber}` : ''}</span>
+                  {item.installationDate && <small>Installed {date(item.installationDate)}</small>}
+                </article>)}
+                {historyData.products.filter(machine => !historyData.purchaseHistory.some(item => item.serialNumber && item.serialNumber === machine.serialNumber)).map(machine => <article className="nearby-history-entry" key={machine._id}>
+                  <b>{machine.productType || machine.model || 'Machine'}{machine.model ? ` · ${machine.model}` : ''}</b>
+                  <span>{date(machine.purchaseDate)}{machine.serialNumber ? ` · S/N ${machine.serialNumber}` : ''}</span>
+                </article>)}
+                {!!historyData.orders.length && <div className="nearby-history-orders"><h4>Sales orders</h4>{historyData.orders.map(order => <article className="nearby-history-entry" key={order._id}>
+                  <b>{order.number || 'Sales order'}</b><span>{date(order.createdAt)} · {order.status}</span>
+                </article>)}</div>}
+              </> : <p className="nearby-history-empty">No purchase history recorded.</p>}
+            </section>
+            <section className="nearby-history-section">
+              <header><ClipboardList size={18} /><h3>Service history</h3></header>
+              {historyData.serviceHistory.length ? historyData.serviceHistory.map(ticket => <article className="nearby-history-entry" key={ticket._id}>
+                <b>{ticket.ticketNumber || 'Service ticket'} · {ticket.status}</b>
+                <span>{ticket.issueCategory} · {date(ticket.createdAt)}</span>
+                <p>{ticket.description}</p>
+              </article>) : <p className="nearby-history-empty">No service history recorded.</p>}
+            </section>
+          </div>}
+          <footer><button type="button" className="button button-outline button-sm" onClick={() => setHistoryCustomer(null)}>Close</button></footer>
+        </section>
+      </div>}
     </section>
   );
 }

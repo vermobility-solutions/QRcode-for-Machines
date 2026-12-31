@@ -53,6 +53,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 const Dashboard = lazy(() => Promise.resolve({ default: AdminApp }));
 const ticketDate = value => value ? new Date(value).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : '?';
 const ticketTime = value => value ? new Date(value).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }) : '?';
+const money = value => Number(value || 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR' });
 const machineCodePattern = /^[a-z\d]+$/i;
 
 function Brand({ light = false }) {
@@ -76,6 +77,7 @@ export default function App() {
     <Route path="/sales/login" element={<SalesLogin />} />
     <Route path="/sales" element={<FieldPortal />} />
     <Route path="/sales/quotations/*" element={<FieldPortal quotations />} />
+    <Route path="/sales/child-parts" element={<FieldPortal childParts />} />
     <Route path="/sales/payments" element={<FieldPortal payments />} />
     <Route path="/sales/documents" element={<FieldPortal documents />} />
     <Route path="/sales/history" element={<FieldPortal history />} />
@@ -210,6 +212,8 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [quotationDraft, setQuotationDraft] = useState(null);
+  const [quotationPartSearch, setQuotationPartSearch] = useState('');
   const loadTickets = useCallback(async (authToken) => {
     const data = await request('/engineer/tickets', { headers: { Authorization: `Bearer ${authToken}` } });
     setTickets(data.items); setVerifiedToken(authToken);
@@ -296,15 +300,8 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
     finally { setBusy(false); }
   }
 
-  async function handleServiceQuotation(ticket, action = 'download') {
-    setBusy(true); setError(''); setNotice('');
-    const previewWindow = action === 'preview' ? window.open('about:blank', '_blank') : null;
+  async function deliverServiceQuotation(ticket, quote, action, previewWindow = null) {
     try {
-      let quote = ticket.quotation;
-      if (!quote?._id) {
-        quote = await request(`/tickets/${ticket._id}/quotation`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
-        setTickets(current => current.map(item => item._id === ticket._id ? { ...item, quotation: quote } : item));
-      }
       const response = await request(`/quotations/${quote._id}/pdf`, { headers: { Authorization: `Bearer ${token}` } });
       const blob = await response.blob();
       const filename = `estimate-${quote.number || ticket.ticketNumber}.pdf`;
@@ -327,8 +324,80 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
           if (action === 'download') setNotice(`Quotation ${quote.number} downloaded in the existing format.`);
         }
       }
-    } catch (exception) { previewWindow?.close(); setError(exception.message); }
+    } catch (exception) { previewWindow?.close(); throw exception; }
+  }
+
+  async function handleServiceQuotation(ticket, action = 'preview') {
+    setError(''); setNotice('');
+    if (ticket.quotation?._id) {
+      setBusy(true);
+      const previewWindow = action === 'preview' ? window.open('about:blank', '_blank') : null;
+      try { await deliverServiceQuotation(ticket, ticket.quotation, action, previewWindow); }
+      catch (exception) { setError(exception.message); }
+      finally { setBusy(false); }
+      return;
+    }
+    setBusy(true);
+    try {
+      const options = await request(`/tickets/${ticket._id}/quotation-options`, { headers: { Authorization: `Bearer ${token}` } });
+      setQuotationPartSearch('');
+      setQuotationDraft({ ticket, action, options, selection: { service: false, calibration: false, amcPlanId: '', parts: {} } });
+    } catch (exception) {
+      setError(exception.message);
+    } finally { setBusy(false); }
+  }
+
+  async function refreshQuotationOptions() {
+    if (!quotationDraft) return;
+    setBusy(true); setError('');
+    try {
+      const options = await request(`/tickets/${quotationDraft.ticket._id}/quotation-options`, { headers: { Authorization: `Bearer ${token}` } });
+      setQuotationDraft(current => current ? {
+        ...current, options,
+        selection: { service: false, calibration: false, amcPlanId: '', parts: {} }
+      } : current);
+      setQuotationPartSearch('');
+    } catch (exception) { setError(exception.message); }
     finally { setBusy(false); }
+  }
+
+  async function createEngineerQuotation() {
+    if (!quotationDraft) return;
+    const items = [];
+    if (quotationDraft.selection.service && !quotationDraft.options.service) { setError('Refresh the quotation options because the service rate is unavailable.'); return; }
+    if (quotationDraft.selection.calibration && !quotationDraft.options.calibration) { setError('Refresh the quotation options because the calibration rate is unavailable.'); return; }
+    if (quotationDraft.selection.service) items.push({ type: 'service', rateId: quotationDraft.options.service.rateId, updatedAt: quotationDraft.options.service.updatedAt, expectedUnitPrice: quotationDraft.options.service.unitPrice, expectedTaxRate: quotationDraft.options.service.taxRate });
+    if (quotationDraft.selection.calibration) items.push({ type: 'calibration', rateId: quotationDraft.options.calibration.rateId, updatedAt: quotationDraft.options.calibration.updatedAt, expectedUnitPrice: quotationDraft.options.calibration.unitPrice, expectedTaxRate: quotationDraft.options.calibration.taxRate });
+    if (quotationDraft.selection.amcPlanId) {
+      const plan = quotationDraft.options.amcPlans.find(item => item._id === quotationDraft.selection.amcPlanId);
+      if (!plan) { setError('Refresh the quotation options because the selected AMC plan is unavailable.'); return; }
+      items.push({ type: 'amc', planId: plan._id, updatedAt: plan.updatedAt, expectedUnitPrice: plan.unitPrice, expectedTaxRate: plan.taxRate });
+    }
+    for (const [partId, quantity] of Object.entries(quotationDraft.selection.parts)) {
+      const part = quotationDraft.options.childParts.find(item => item._id === partId);
+      if (!part) { setError('Refresh the quotation options because a selected child part is unavailable.'); return; }
+      items.push({ type: 'part', partId, quantity: Number(quantity), updatedAt: part.updatedAt, expectedUnitPrice: part.unitPrice, expectedTaxRate: part.taxRate });
+    }
+    if (!items.length) { setError('Select at least one quotation item.'); return; }
+    if (Object.values(quotationDraft.selection.parts).some(quantity => !Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 100)) {
+      setError('Child-part quantity must be a whole number from 1 to 100.');
+      return;
+    }
+    setBusy(true); setError(''); setNotice('');
+    const previewWindow = quotationDraft.action === 'preview' ? window.open('about:blank', '_blank') : null;
+    try {
+      const quote = await request(`/tickets/${quotationDraft.ticket._id}/quotation`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ items })
+      });
+      setTickets(current => current.map(item => item._id === quotationDraft.ticket._id ? { ...item, quotation: quote } : item));
+      setQuotationDraft(null);
+      await deliverServiceQuotation(quotationDraft.ticket, quote, quotationDraft.action, previewWindow);
+    } catch (exception) {
+      previewWindow?.close();
+      setError(exception.message);
+    } finally { setBusy(false); }
   }
 
   function signOut() {
@@ -369,6 +438,36 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
     if (serviceSort === 'priority') return (priorityRank[b.priority] || 0) - (priorityRank[a.priority] || 0) || ticketTimeMs(b) - ticketTimeMs(a);
     return ticketTimeMs(b) - ticketTimeMs(a);
   });
+  const quotationPreviewRows = [];
+  if (quotationDraft) {
+    const { selection, options } = quotationDraft;
+    const addPreviewRow = (key, label, item, quantity = 1) => {
+      const taxablePaise = Math.round(Number(item.unitPrice) * Number(quantity) * 100);
+      const taxPaise = Math.round(taxablePaise * Number(item.taxRate) / 100);
+      quotationPreviewRows.push({
+        key, label, quantity, unitPrice: Number(item.unitPrice), taxRate: Number(item.taxRate),
+        taxable: taxablePaise / 100, tax: taxPaise / 100, total: (taxablePaise + taxPaise) / 100
+      });
+    };
+    if (selection.service && options.service) addPreviewRow('service', 'Service charge', options.service);
+    if (selection.calibration && options.calibration) addPreviewRow('calibration', 'Calibration charge', options.calibration);
+    const selectedAmc = options.amcPlans.find(plan => plan._id === selection.amcPlanId);
+    if (selectedAmc) addPreviewRow('amc', `${selectedAmc.plan} AMC (${selectedAmc.durationMonths} months, ${selectedAmc.visits} visits)`, selectedAmc);
+    for (const part of options.childParts) {
+      const quantity = selection.parts[part._id];
+      if (quantity != null) addPreviewRow(`part:${part._id}`, `${part.partNumber} · ${part.shortDescription}`, part, Number(quantity));
+    }
+  }
+  const quotationPreviewTotals = quotationPreviewRows.reduce((totals, row) => ({
+    taxable: totals.taxable + Math.round(row.taxable * 100),
+    tax: totals.tax + Math.round(row.tax * 100),
+    total: totals.total + Math.round(row.total * 100)
+  }), { taxable: 0, tax: 0, total: 0 });
+  const quotationQuantitiesValid = quotationDraft && Object.values(quotationDraft.selection.parts)
+    .every(quantity => Number.isInteger(Number(quantity)) && Number(quantity) >= 1 && Number(quantity) <= 100);
+  const visibleQuotationParts = quotationDraft?.options.childParts.filter(part =>
+    [part.partNumber, part.shortDescription, part.longDescription, part.hsnCode].join(' ').toLowerCase().includes(quotationPartSearch.trim().toLowerCase())
+  ) || [];
 
   if (!token) {
     return <FieldAppShell role="engineer" user={null} active="jobs" hideNavigation>
@@ -501,7 +600,7 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
                         )}
                         {ticket.warrantyStatus === 'Out-of-Warranty' && (
                           <>
-                            <button type="button" className="button button-outline button-sm" disabled={busy || (!ticket.quotation && !(Number(ticket.serviceChargeBase) > 0))} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Generate quote'}</button>
+                            <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Choose quote items'}</button>
                             {ticket.quotation && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'share')}>Share PDF</button>}
                           </>
                         )}
@@ -612,11 +711,11 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
                 <div>
                   <b>{ticket.ticketNumber}</b>
                   <span>{ticket.customer?.name || 'Customer'} · {ticketProductText(ticket, 'productName')}</span>
-                  <small>{ticket.quotation ? `Quotation ${ticket.quotation.number}` : Number(ticket.serviceChargeBase) > 0 ? `Master service charge ₹${Number(ticket.serviceChargeBase).toLocaleString('en-IN')} before GST` : 'Waiting for admin to verify customer location and service rate'}</small>
+                  <small>{ticket.quotation ? `Quotation ${ticket.quotation.number}` : `Choose applicable charges and child parts${ticket.distanceSlab ? ` · ${ticket.distanceSlab} distance slab` : ''}`}</small>
                 </div>
                 <div className="engineer-quotation-actions">
                   <Link className="button button-outline button-sm" to={`/engineer/service?ticket=${encodeURIComponent(ticket.ticketNumber)}`}>Open call</Link>
-                  <button type="button" className="button button-primary button-sm" disabled={busy || (!ticket.quotation && !(Number(ticket.serviceChargeBase) > 0))} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Generate quote'}</button>
+                  <button type="button" className="button button-primary button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'preview')}>{ticket.quotation ? 'Preview quote' : 'Choose items'}</button>
                   {ticket.quotation && <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => handleServiceQuotation(ticket, 'share')}>Share PDF</button>}
                 </div>
               </article>
@@ -630,6 +729,62 @@ function EngineerTicketPortal({ requireSignIn = false, view = 'dashboard' }) {
         )}
       </section>
     </>}
+    {quotationDraft && <div className="engineer-quote-overlay" role="presentation" onMouseDown={event => {
+      if (event.target === event.currentTarget && !busy) setQuotationDraft(null);
+    }}>
+      <section className="engineer-quote-dialog" role="dialog" aria-modal="true" aria-labelledby="engineer-quote-title">
+        <header>
+          <div><span className="eyebrow">OUT-OF-WARRANTY QUOTATION</span><h2 id="engineer-quote-title">{quotationDraft.ticket.ticketNumber}</h2>
+            <p>{quotationDraft.options.product.name}{quotationDraft.options.ticket.distanceSlab ? ` · ${quotationDraft.options.ticket.distanceSlab} distance slab` : ''}{quotationDraft.options.ticket.distanceKm != null ? ` · ${Number(quotationDraft.options.ticket.distanceKm).toFixed(1)} km round trip` : ''}</p>
+          </div>
+          <button type="button" className="icon-button" aria-label="Close quotation" disabled={busy} onClick={() => setQuotationDraft(null)}><X size={19} /></button>
+        </header>
+        <p className="engineer-quote-instructions">Select the applicable items. Rates and tax are read from the masters; no item is selected by default.</p>
+        {error && <div className="alert-error" role="alert">{error}</div>}
+        <div className="engineer-quote-choices">
+          <h3>Service charges</h3>
+          {quotationDraft.options.service
+            ? <label className="engineer-quote-choice"><input type="checkbox" checked={quotationDraft.selection.service} onChange={event => setQuotationDraft(current => ({ ...current, selection: { ...current.selection, service: event.target.checked } }))} /><span><b>Service charge</b><small>{money(quotationDraft.options.service.unitPrice)} before tax · 18% GST</small></span></label>
+            : <p className="muted">No active service rate is available for this ticket’s distance slab.</p>}
+          {quotationDraft.options.calibration
+            ? <label className="engineer-quote-choice"><input type="checkbox" checked={quotationDraft.selection.calibration} onChange={event => setQuotationDraft(current => ({ ...current, selection: { ...current.selection, calibration: event.target.checked } }))} /><span><b>Calibration charge</b><small>{money(quotationDraft.options.calibration.unitPrice)} before tax · 18% GST</small></span></label>
+            : <p className="muted">No active calibration rate is available for this ticket’s distance slab.</p>}
+          <h3>AMC plans</h3>
+          {quotationDraft.options.amcPlans.length ? quotationDraft.options.amcPlans.map(plan => <label className="engineer-quote-choice" key={plan._id}>
+            <input type="checkbox" checked={quotationDraft.selection.amcPlanId === plan._id} onChange={event => setQuotationDraft(current => ({ ...current, selection: { ...current.selection, amcPlanId: event.target.checked ? plan._id : current.selection.amcPlanId === plan._id ? '' : current.selection.amcPlanId } }))} />
+            <span><b>{plan.plan} · {plan.durationMonths} months · {plan.visits} visits</b><small>{money(plan.unitPrice)} before tax · 18% GST</small></span>
+          </label>) : <p className="muted">No active AMC plans are available for this ticket’s distance slab.</p>}
+          <h3>Child parts</h3>
+          {!quotationDraft.options.childParts.length ? <p className="muted">No child parts are linked to this product.</p> : <>
+            <label className="engineer-quote-search"><Search size={16} /><input aria-label="Search child parts" placeholder="Search part number or description" value={quotationPartSearch} onChange={event => setQuotationPartSearch(event.target.value)} /></label>
+            {visibleQuotationParts.length ? visibleQuotationParts.map(part => {
+              const quantity = quotationDraft.selection.parts[part._id];
+              return <div className="engineer-quote-part" key={part._id}>
+                <label className="engineer-quote-choice"><input type="checkbox" checked={quantity != null} onChange={event => setQuotationDraft(current => {
+                  const parts = { ...current.selection.parts };
+                  if (event.target.checked) parts[part._id] = 1;
+                  else delete parts[part._id];
+                  return { ...current, selection: { ...current.selection, parts } };
+                })} /><span><b>{part.partNumber} · {part.shortDescription}</b><small>HSN {part.hsnCode} · {money(part.unitPrice)} each · {part.taxRate}% GST</small></span></label>
+                {quantity != null && <label className="engineer-quote-quantity">Quantity<input type="number" min="1" max="100" step="1" value={quantity} onChange={event => setQuotationDraft(current => ({ ...current, selection: { ...current.selection, parts: { ...current.selection.parts, [part._id]: event.target.value } } }))} /></label>}
+              </div>;
+            }) : <p className="muted">No matching parts.</p>}
+          </>}
+        </div>
+        <div className="table-scroll engineer-quote-preview">
+          <table><thead><tr><th>Selected item</th><th>Qty</th><th>Rate</th><th>Taxable</th><th>Tax</th><th>Total</th></tr></thead><tbody>
+            {quotationPreviewRows.map(row => <tr key={row.key}><td>{row.label}<small>{row.taxRate}% GST</small></td><td>{row.quantity}</td><td>{money(row.unitPrice)}</td><td>{money(row.taxable)}</td><td>{money(row.tax)}</td><td>{money(row.total)}</td></tr>)}
+            {!quotationPreviewRows.length && <tr><td colSpan="6">Select at least one item to preview the quotation.</td></tr>}
+          </tbody></table>
+        </div>
+        <dl className="engineer-quote-totals"><div><dt>Subtotal</dt><dd>{money(quotationPreviewTotals.taxable / 100)}</dd></div><div><dt>Total tax</dt><dd>{money(quotationPreviewTotals.tax / 100)}</dd></div><div><dt>Grand total</dt><dd>{money(quotationPreviewTotals.total / 100)}</dd></div></dl>
+        <footer>
+          <button type="button" className="button button-outline button-sm" disabled={busy} onClick={() => setQuotationDraft(null)}>Cancel</button>
+          <button type="button" className="button button-outline button-sm" disabled={busy} onClick={refreshQuotationOptions}>Refresh master rates</button>
+          <button type="button" className="button button-primary button-sm" disabled={busy || !quotationPreviewRows.length || !quotationQuantitiesValid} onClick={createEngineerQuotation}>{busy ? 'Preparing…' : 'Generate quotation'}</button>
+        </footer>
+      </section>
+    </div>}
   </FieldAppShell>;
 }
 
@@ -1229,7 +1384,6 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
   const [selectedReports, setSelectedReports] = useState([]);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketError, setTicketError] = useState('');
-  const [quotationBusy, setQuotationBusy] = useState(false);
   const [assignmentOptions, setAssignmentOptions] = useState({ serviceUsers: [], engineers: [] });
   const [assignment, setAssignment] = useState('');
   const [internalNote, setInternalNote] = useState('');
@@ -1311,21 +1465,6 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
       load(); setTimeout(() => setToast(''), 6000);
     } catch (exception) { setError(exception.message); }
   }
-  async function createTicketQuotation() {
-    if (!selected) return;
-    setQuotationBusy(true);
-    setTicketError('');
-    try {
-      const quote = await request(`/tickets/${selected._id}/quotation`, { method: 'POST' });
-      setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, quotation: quote } }));
-      setToast(`Quotation ${quote.number} created in the existing quotation register.`);
-      setTimeout(() => setToast(''), 6000);
-    } catch (exception) {
-      setTicketError(exception.message);
-    } finally {
-      setQuotationBusy(false);
-    }
-  }
   async function shareTicketQuotation() {
     const quote = ticketDetail?.ticket?.quotation;
     if (!quote?._id) return;
@@ -1402,7 +1541,22 @@ function DataPage({ type, title, description, canDelete = false, canDownloadComm
         {ticketDetail.ticket.photos?.length > 0 && <div className="ticket-photos">{ticketDetail.ticket.photos.map((photo) => <a href={photo.url} target="_blank" rel="noreferrer" key={photo.url}><img src={photo.url} alt="Customer-submitted issue" loading="lazy" /></a>)}</div>}
         <section className="ticket-payment-section"><h3>Service location &amp; pricing</h3><div className="detail-edit-grid"><label className="field-label">Service address<input maxLength={1000} value={ticketDetail.ticket.serviceAddress || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceAddress: event.target.value } }))} /></label><label className="field-label">Customer latitude<input type="number" min="-90" max="90" step="any" value={ticketDetail.ticket.serviceLocation?.latitude ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceLocation: { ...current.ticket.serviceLocation, latitude: event.target.value } } }))} /></label><label className="field-label">Customer longitude<input type="number" min="-180" max="180" step="any" value={ticketDetail.ticket.serviceLocation?.longitude ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceLocation: { ...current.ticket.serviceLocation, longitude: event.target.value } } }))} /></label><label className="field-label">Charge type<select value={ticketDetail.ticket.serviceChargeType || 'Service'} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, serviceChargeType: event.target.value } }))}><option>Service</option><option>Calibration</option></select></label><label className="field-label">Round-trip road distance override (km)<input type="number" min="0" max="50000" step="0.1" value={ticketDetail.ticket.distanceOverrideKm ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, distanceOverrideKm: event.target.value } }))} /></label></div><p className="muted">Confirm the customer's saved location before assignment. Coordinates provide an estimate; enter a verified road round-trip distance to override it.</p></section>
         <div className="detail-edit-grid"><label className="field-label">Status<select value={ticketDetail.ticket.status} onChange={(event) => setTicketDetail({ ...ticketDetail, ticket: { ...ticketDetail.ticket, status: event.target.value } })}>{['Open', 'Assigned', 'In Progress', 'Resolved', 'Closed'].map((value) => <option key={value} disabled={value === 'Closed' && ticketDetail.ticket.warrantyStatus === 'Out-of-Warranty' && ticketDetail.ticket.paymentStatus !== 'Paid'}>{value}</option>)}</select></label><label className="field-label">Assign to<select value={assignment} onChange={(event) => setAssignment(event.target.value)}><option value="">Unassigned / VR Mobility Admin queue</option><optgroup label="Field engineers">{assignmentOptions.engineers.map((person) => <option value={`engineer:${person._id}`} key={`engineer-${person._id}`}>{person.name} · {person.mobile}</option>)}</optgroup><optgroup label="Service team">{assignmentOptions.serviceUsers.map((person) => <option value={`service:${person._id}`} key={`service-${person._id}`}>{person.name}</option>)}</optgroup></select></label></div>
-        {ticketDetail.ticket.warrantyStatus === 'Out-of-Warranty' && <section className="ticket-payment-section"><h3>Out-of-warranty billing</h3><div className="detail-edit-grid"><label className="field-label">Invoice number<input maxLength={100} value={ticketDetail.ticket.invoiceNumber || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceNumber: event.target.value } }))} /></label><label className="field-label">Invoice date<input type="date" value={ticketDetail.ticket.invoiceDate?.slice(0, 10) || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceDate: event.target.value } }))} /></label><label className="field-label">Actual billed service value (before GST)<input type="number" min="0" step="0.01" value={ticketDetail.ticket.billedAmount ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, billedAmount: event.target.value } }))} /></label><label className="field-label">Payment status<select value={ticketDetail.ticket.paymentStatus || 'Unpaid'} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, paymentStatus: event.target.value } }))}><option>Unpaid</option><option>Paid</option></select></label></div><p className="muted">GST (18%): ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 0.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')} · Invoice total: ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 1.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')}. Ticket closes after payment and a resolved service report.</p>{ticketDetail.ticket.quotation ? <div className="sales-actions"><Link className="button button-outline button-sm" to="/admin/sales/quotations">Quotation {ticketDetail.ticket.quotation.number || 'created'} · register</Link><button type="button" className="button button-outline button-sm" onClick={previewTicketQuotation}>Preview PDF</button><button type="button" className="button button-outline button-sm" onClick={() => downloadFile(`/quotations/${ticketDetail.ticket.quotation._id}/pdf`, `estimate-${ticketDetail.ticket.quotation.number || selected.ticketNumber}.pdf`).catch(exception => setTicketError(exception.message))}>Download PDF</button><button type="button" className="button button-outline button-sm" onClick={shareTicketQuotation}>Share PDF</button></div> : <button type="button" className="button button-outline button-sm" disabled={quotationBusy} onClick={createTicketQuotation}>{quotationBusy ? 'Preparing quotation…' : 'Create quotation using existing format'}</button>}</section>}
+        {ticketDetail.ticket.warrantyStatus === 'Out-of-Warranty' && <section className="ticket-payment-section">
+          <h3>Out-of-warranty billing</h3>
+          <div className="detail-edit-grid">
+            <label className="field-label">Invoice number<input maxLength={100} value={ticketDetail.ticket.invoiceNumber || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceNumber: event.target.value } }))} /></label>
+            <label className="field-label">Invoice date<input type="date" value={ticketDetail.ticket.invoiceDate?.slice(0, 10) || ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, invoiceDate: event.target.value } }))} /></label>
+            <label className="field-label">Actual billed service value (before GST)<input type="number" min="0" step="0.01" value={ticketDetail.ticket.billedAmount ?? ''} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, billedAmount: event.target.value } }))} /></label>
+            <label className="field-label">Payment status<select value={ticketDetail.ticket.paymentStatus || 'Unpaid'} onChange={event => setTicketDetail(current => ({ ...current, ticket: { ...current.ticket, paymentStatus: event.target.value } }))}><option>Unpaid</option><option>Paid</option></select></label>
+          </div>
+          <p className="muted">GST (18%): ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 0.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')} · Invoice total: ₹{(Math.round((Number(ticketDetail.ticket.billedAmount || 0) * 1.18 + Number.EPSILON) * 100) / 100).toLocaleString('en-IN')}. Ticket closes after payment and a resolved service report.</p>
+          {ticketDetail.ticket.quotation ? <div className="sales-actions">
+            <Link className="button button-outline button-sm" to="/admin/sales/quotations">Quotation {ticketDetail.ticket.quotation.number || 'created'} · register</Link>
+            <button type="button" className="button button-outline button-sm" onClick={previewTicketQuotation}>Preview PDF</button>
+            <button type="button" className="button button-outline button-sm" onClick={() => downloadFile(`/quotations/${ticketDetail.ticket.quotation._id}/pdf`, `estimate-${ticketDetail.ticket.quotation.number || selected.ticketNumber}.pdf`).catch(exception => setTicketError(exception.message))}>Download PDF</button>
+            <button type="button" className="button button-outline button-sm" onClick={shareTicketQuotation}>Share PDF</button>
+          </div> : <p className="muted">The assigned engineer can prepare a quotation by selecting the applicable charges and child parts.</p>}
+        </section>}
         <label className="field-label">Internal note <textarea value={internalNote} onChange={(event) => setInternalNote(event.target.value)} maxLength={2000} rows="2" placeholder="Add an internal update for the service team" /></label>
         <label className="field-label">Resolution notes <textarea value={resolutionNotes} onChange={(event) => setResolutionNotes(event.target.value)} maxLength={3000} rows="2" placeholder="Record how this issue was resolved" /></label>
         <div className="detail-section"><span className="eyebrow">STATUS TIMELINE</span><div className="audit-list">{ticketDetail.ticket.statusHistory?.map((entry, index) => <div className="audit-entry" key={`${entry.status}-${entry.at}-${index}`}><i /><span><b>{entry.status}</b><small>{entry.changedBy} · {new Date(entry.at).toLocaleString('en-IN')}</small></span></div>)}</div></div>

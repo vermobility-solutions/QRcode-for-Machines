@@ -274,6 +274,202 @@
   color: #7c93a8;
 }
 
+.engineer-quote-overlay {
+  position: fixed;
+  z-index: 1400;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(10, 25, 40, 0.62);
+}
+
+.engineer-quote-dialog {
+  width: min(900px, 100%);
+  max-height: min(92vh, 980px);
+  overflow: auto;
+  padding: 22px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.28);
+}
+
+.engineer-quote-dialog > header,
+.engineer-quote-dialog > footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.engineer-quote-dialog > header h2 {
+  margin: 4px 0;
+  color: #13283c;
+  font-size: 20px;
+}
+
+.engineer-quote-dialog > header p,
+.engineer-quote-instructions {
+  margin: 4px 0 12px;
+  color: #607284;
+  font-size: 13px;
+}
+
+.engineer-quote-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding: 12px;
+  border: 1px solid #e3ebf2;
+  border-radius: 12px;
+}
+
+.engineer-quote-choices h3 {
+  grid-column: 1 / -1;
+  margin: 7px 0 0;
+  color: #19364f;
+  font-size: 14px;
+}
+
+.engineer-quote-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px;
+  border-radius: 9px;
+  background: #f8fbfd;
+  cursor: pointer;
+}
+
+.engineer-quote-choice input {
+  margin-top: 3px;
+}
+
+.engineer-quote-choice span {
+  display: grid;
+  gap: 3px;
+}
+
+.engineer-quote-choice small,
+.engineer-quote-preview td small {
+  color: #607284;
+}
+
+.engineer-quote-part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+
+.engineer-quote-part .engineer-quote-choice {
+  flex: 1;
+}
+
+.engineer-quote-quantity {
+  display: grid;
+  gap: 3px;
+  min-width: 90px;
+  color: #607284;
+  font-size: 12px;
+}
+
+.engineer-quote-quantity input {
+  width: 90px;
+  padding: 7px;
+  border: 1px solid #c9d6e0;
+  border-radius: 7px;
+}
+
+.engineer-quote-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  grid-column: 1 / -1;
+  padding: 8px 10px;
+  border: 1px solid #c9d6e0;
+  border-radius: 8px;
+}
+
+.engineer-quote-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+}
+
+.engineer-quote-preview {
+  margin-top: 12px;
+  max-height: 220px;
+}
+
+.engineer-quote-preview td small {
+  display: block;
+  margin-top: 2px;
+}
+
+.engineer-quote-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.engineer-quote-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f3f7fa;
+}
+
+.engineer-quote-totals dt {
+  color: #607284;
+}
+
+.engineer-quote-totals dd {
+  margin: 0;
+  color: #19364f;
+  font-weight: 700;
+}
+
+.engineer-quote-totals div:last-child dd {
+  color: #11754c;
+}
+
+.engineer-quote-dialog > footer {
+  justify-content: flex-end;
+  padding-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .engineer-quote-dialog {
+    padding: 15px;
+  }
+
+  .engineer-quote-choices,
+  .engineer-quote-totals {
+    grid-template-columns: 1fr;
+  }
+
+  .engineer-quote-choices h3,
+  .engineer-quote-part,
+  .engineer-quote-search {
+    grid-column: 1;
+  }
+
+  .engineer-quote-part {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .engineer-quote-quantity,
+  .engineer-quote-quantity input {
+    width: 100%;
+  }
+}
+
 /* Collapsed Service Calls Dropdown on Engineer Dashboard */
 .engineer-service-dropdown {
   border: 1px solid #dfe7ef;

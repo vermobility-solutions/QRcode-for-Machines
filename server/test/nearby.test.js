@@ -9,8 +9,8 @@ import { createMySqlFixture } from './mysql-fixture.js';
 import { connectMySql, disconnectMySql } from '../src/mysql-database.js';
 import router, { nearbyQuery } from '../src/nearby-routes.js';
 import { point, geocode, reverseGeocode } from '../src/customer-location.js';
-import { Customer, User, Engineer, Machine } from '../src/models.js';
-import { SalesCustomer } from '../src/sales-models.js';
+import { Customer, User, Engineer, Machine, Ticket, Installation } from '../src/models.js';
+import { Product, SalesCustomer, SalesOrder } from '../src/sales-models.js';
 import { config } from '../src/config.js';
 import { backfillCustomerGPS } from '../src/customer-location-backfill.js';
 
@@ -42,11 +42,23 @@ test('coordinates, query bounds and geocoder failures', async () => {
 test('nearby uses both geo indexes, decrypts CRM, orders by distance, excludes deleted and enforces RBAC', { timeout: 120000 }, async () => {
   const database = await createMySqlFixture(); let server;
   try {
-    await connectMySql(database.uri); await Promise.all([Customer.init(), SalesCustomer.init()]);
+    await connectMySql(database.uri); await Promise.all([Customer.init(), SalesCustomer.init(), Product.init(), Machine.init(), Ticket.init(), Installation.init(), SalesOrder.init()]);
     const sales = await User.create({ name: 'Sales', email: 'nearby@test.invalid', passwordHash: 'fixture', role: 'sales' });
     const service = await User.create({ name: 'Service', email: 'nearby-service@test.invalid', passwordHash: 'fixture', role: 'service' });
     const engineer = await Engineer.create({ name: 'Engineer', mobile: '9000000011' });
-    const crm = await SalesCustomer.create({ name: 'Near CRM', mobile: '9000000001', address: 'Mumbai workshop', location: { latitude: 19.001, longitude: 73 } });
+    const product = await Product.create({ name: 'Nearby Lift', price: 1000, stock: 5 });
+    const crm = await SalesCustomer.create({
+      name: 'Near CRM', mobile: '9000000001', address: 'Mumbai workshop', location: { latitude: 19.001, longitude: 73 },
+      purchaseHistory: [{ product: product._id, productName: product.name, purchaseDate: new Date('2025-01-15'), quantity: 1, serialNumber: 'CRM-LIFT-1' }]
+    });
+    const crmMachine = await Machine.create({
+      machineCode: 'NEARBYCRM001', salesCustomer: crm._id, productType: product.name, model: 'NL-1',
+      serialNumber: 'CRM-LIFT-1', purchaseDate: new Date('2025-01-15'), status: 'installed'
+    });
+    await Ticket.create({
+      ticketNumber: 'TKT-NEARBY-1', machine: crmMachine._id, salesCustomer: crm._id,
+      issueCategory: 'Noise', description: 'Customer reported unusual noise.', status: 'Resolved'
+    });
     await Customer.create({ name: 'Registered', mobile: '9000000002', address: 'Mumbai', machine: new mongoose.Types.ObjectId(), serialNumber: 'S1', location: { latitude: 19.002, longitude: 73 } });
     await SalesCustomer.create({ name: 'Far away', mobile: '9000000003', address: 'Pune workshop', location: { latitude: 18.52, longitude: 73.85 } });
     await SalesCustomer.create({ name: 'Deleted', mobile: '9000000004', address: 'Deleted workshop', deletedAt: new Date(), location: { latitude: 19, longitude: 73 } });
@@ -101,6 +113,14 @@ test('nearby uses both geo indexes, decrypts CRM, orders by distance, excludes d
       const directory = await api(person, '/field/customers'); assert.equal(directory.status, 200); assert.ok(directory.data.items.some(c => c._id === added.data._id));
       const near = await api(person, '/customers/nearby?lat=19&lng=73&radius=1000'); assert.equal(near.status, 200); assert.ok(near.data.items.some(c => c._id === added.data._id && c.distanceMeters < 100));
     }
+    for (const person of [sales, engineer]) {
+      const history = await api(person, `/field/customers/crm/${crm.id}/nearby-history`);
+      assert.equal(history.status, 200);
+      assert.equal(history.data.purchaseHistory[0].productName, product.name);
+      assert.equal(history.data.serviceHistory[0].ticketNumber, 'TKT-NEARBY-1');
+      assert.equal('recordedInvoices' in history.data, false);
+    }
+    assert.equal((await api(service, `/field/customers/crm/${crm.id}/nearby-history`)).status, 403);
     const creationHistory = await api(admin, '/field/customers/crm/' + added.data._id + '/history'); assert.equal(creationHistory.data.items[0].actorName, sales.name); assert.equal(creationHistory.data.items[0].changes.name.after, newCustomer.name);
     engineer.active = false; await engineer.save(); assert.equal((await call({ id: engineer.id, role: 'engineer' })).status, 403);
   } finally { if (server) await new Promise(r => server.close(r)); await disconnectMySql(); await database.stop(); }

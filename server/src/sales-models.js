@@ -97,6 +97,24 @@ const vendorTypeSchema = new Schema({ name: { type: String, required: true, uniq
 vendorTypeSchema.index({ name: 1 }, { unique: true });
 export const VendorType = model('VendorType', vendorTypeSchema);
 export const Product = model('Product', productSchema);
+const childPartSchema = new Schema({
+  partNumber: { type: String, required: true, trim: true, maxlength: 100 },
+  partNumberKey: { type: String, required: true, unique: true, select: false },
+  shortDescription: { type: String, required: true, trim: true, maxlength: 250 },
+  longDescription: { type: String, trim: true, maxlength: 4000, default: '' },
+  hsnCode: { type: String, required: true, trim: true, maxlength: 30 },
+  purchasePrice: { type: Number, required: true, min: 0 },
+  distributorPrice: { type: Number, required: true, min: 0 },
+  salesPrice: { type: Number, required: true, min: 0 },
+  taxRate: { type: Number, required: true, min: 0, max: 100, default: 18 },
+  products: { type: [{ type: Schema.Types.ObjectId, ref: 'Product' }], default: [] }
+}, { timestamps: true });
+childPartSchema.pre('validate', function () {
+  if (this.partNumber) this.partNumberKey = this.partNumber.trim().toUpperCase();
+});
+childPartSchema.index({ products: 1, partNumber: 1 });
+childPartSchema.index({ shortDescription: 1 });
+export const ChildPart = model('ChildPart', childPartSchema);
 export const Quotation = model('Quotation', quoteSchema);
 export const SalesOrder = model('SalesOrder', orderSchema);
 export const SalesAudit = model('SalesAudit', new Schema({ entity: String, entityId: String, actor: ref('User'), action: String, before: privateJson, after: privateJson }, { timestamps: true }));

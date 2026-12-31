@@ -62,8 +62,8 @@ test('service tickets calculate warranty credit, quote with standard quotation s
     const recent = new Date();
     const past = new Date(Date.now() - 600 * 86400000);
     const [covered, expired] = await Machine.create([
-      { machineCode: 'BILLING001', status: 'registered', productType: 'Wheel Aligner', model: 'WA', serialNumber: 'WA-01', salesCustomer: crm._id, product: product._id, coverageStatus: 'Warranty', purchaseDate: new Date(Date.now() - 60 * 86400000), installationDate: new Date(Date.now() - 30 * 86400000) },
-      { machineCode: 'BILLING002', status: 'registered', productType: 'Wheel Aligner', model: 'WA', serialNumber: 'WA-02', salesCustomer: crm._id, product: product._id, coverageStatus: 'Warranty', purchaseDate: past, installationDate: past }
+      { machineCode: 'BILLING001', status: 'registered', productType: 'Wheel Aligner', model: 'WA', serialNumber: 'WA-01', salesCustomer: crm._id, product: product._id, coverageStatus: 'Warranty', warrantyMonths: 12, purchaseDate: new Date(Date.now() - 60 * 86400000), invoiceDate: new Date(Date.now() - 30 * 86400000), installationDate: new Date(Date.now() - 30 * 86400000) },
+      { machineCode: 'BILLING002', status: 'registered', productType: 'Wheel Aligner', model: 'WA', serialNumber: 'WA-02', salesCustomer: crm._id, product: product._id, coverageStatus: 'Warranty', warrantyMonths: 12, purchaseDate: past, invoiceDate: past, installationDate: past }
     ]);
     const qr = await QrCode.create({ code: 'QR-' + 'D'.repeat(24), batchId: 'service-billing', status: 'assigned', customerType: 'crm', customerId: crm._id, customerKey: 'crm:' + crm.id });
     const customerToken = jwt.sign({ role: 'qr-customer', identityVerified: 'otp', code: qr.code, customerType: 'crm', customerId: crm.id, assignmentVersion: qr.version, phoneHash: phoneHash(crm.mobile) }, config.jwtSecret);
@@ -159,7 +159,18 @@ test('service tickets calculate warranty credit, quote with standard quotation s
     const completedExpiredReport = await call(engineerToken, '/engineer/revenue?month=' + new Date().toISOString().slice(0, 7));
     assert.equal(completedExpiredReport.data.totals.calculatedWarrantyCredit, 1500);
     assert.equal(completedExpiredReport.data.totals.calculatedOowCharges, 3000);
-    const quote = await call(engineerToken, `/tickets/${expiredTicket.id}/quotation`, 'POST', {});
+    const quotationOptions = await call(engineerToken, `/tickets/${expiredTicket.id}/quotation-options`);
+    assert.equal(quotationOptions.status, 200);
+    assert.equal(quotationOptions.data.service.unitPrice, 3000);
+    assert.equal(quotationOptions.data.service.taxRate, 18);
+    assert.equal((await call(engineerToken, `/tickets/${expiredTicket.id}/quotation`, 'POST', { items: [] })).status, 422);
+    const quote = await call(engineerToken, `/tickets/${expiredTicket.id}/quotation`, 'POST', {
+      items: [{
+        type: 'service', rateId: quotationOptions.data.service.rateId, updatedAt: quotationOptions.data.service.updatedAt,
+        expectedUnitPrice: quotationOptions.data.service.unitPrice, expectedTaxRate: quotationOptions.data.service.taxRate,
+        unitPrice: 0, tax: 0
+      }]
+    });
     assert.equal(quote.status, 201, quote.data.message);
     assert.equal(quote.data.items[0].name, `Service call - ${expiredTicket.ticketNumber}`);
     assert.equal(quote.data.items[0].itemType, 'service');

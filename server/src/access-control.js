@@ -20,6 +20,7 @@ const catalogue = [
   { key: 'attendance.punch', group: 'Attendance', label: 'Punch in, punch out and breaks', roles: staff, editable: staff },
   { key: 'attendance.requests', group: 'Attendance', label: 'Leave and attendance correction requests', roles: staff, editable: staff },
   { key: 'sales.quotations', group: 'Sales', label: 'Quotations', roles: ['sales'], editable: ['sales'] },
+  { key: 'parts.master', group: 'Sales', label: 'Child part master', roles: ['sales'] },
   { key: 'installation.submit', label: 'Submit installation reports', roles: ['engineer'], editable: ['engineer'] },
   { key: 'customer.edit', group: 'Sales', label: 'Edit existing customers', roles: ['sales'], editable: ['sales'] },
   { key: 'finance.claims', group: 'Expenses', label: 'Expense claim submission and receipts', roles: staff, editable: staff },

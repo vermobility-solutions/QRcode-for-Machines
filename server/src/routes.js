@@ -1,7 +1,7 @@
 import { installationFilter, selectedFilter, exportReportWorkbook } from './report-exports.js';
 import { outcomeForCall, serviceReportTemplate } from './service-report-template.js';
 import { InstallationRequest } from './installation-requests.js';
-import { Product, ServiceOperationsSettings, ServiceChargeRate } from './sales-models.js';
+import { Product, ChildPart, ServiceOperationsSettings, ServiceChargeRate, AmcChargePlan, SalesCustomer, SalesOrder, Quotation } from './sales-models.js';
 import { calculateServiceTax, calculateWarrantyCredit, distanceKm, resolveRoundTripSlab, serviceWarrantyStatus } from './service-billing.js';
 import { commissioningCertificate } from './commissioning-certificate.js';
 import { addCommissioningSheet } from './commissioning-excel.js';
@@ -33,6 +33,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes, randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import { Machine, Installation, Customer, Ticket, Engineer, EngineerAttendanceRecord, User, EngineerNotification, EngineerServiceCredit, SalaryProfile } from './models.js';
 import { config } from './config.js';
 import { allowRoles, asyncHandler, authenticate, pageQuery, validate } from './middleware.js';
@@ -976,19 +977,189 @@ router.get('/tickets/:id', authenticate, allowRoles('admin', 'service'), [param(
   });
 }));
 
-router.post('/tickets/:id/quotation', authenticate, allowRoles('admin', 'service', 'engineer'), [param('id').isMongoId(), validate], asyncHandler(async (req, res) => {
-  const ticket = await Ticket.findById(req.params.id).populate('serviceProduct', 'name make model specifications hsn itemCode unit serviceChargeTax');
-  if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
-  if (req.user.role === 'engineer') {
-    const activeEngineer = await Engineer.exists({ _id: req.user.id, active: true });
-    if (!activeEngineer || String(ticket.assignedEngineer) !== String(req.user.id)) return res.status(403).json({ message: 'You can create quotations only for tickets assigned to your engineer account.' });
+const serviceSlabs = ['upto200', 'upto500', 'over500'];
+function indiaDate(now = new Date()) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(now).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+async function ticketQuotationContext(ticket) {
+  const machine = await Machine.findById(ticket.machine).select('+warrantyExpiryDate coverageStatus product');
+  if (!machine) throw Object.assign(new Error('The ticket machine could not be found.'), { status: 409 });
+  const expiry = String(machine.warrantyExpiryDate || '');
+  const parsedExpiry = new Date(`${expiry}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiry) || !Number.isFinite(parsedExpiry.getTime()) ||
+      parsedExpiry.toISOString().slice(0, 10) !== expiry || expiry >= indiaDate()) {
+    throw Object.assign(new Error('A saved warranty expiry date in the past is required for an out-of-warranty quotation.'), { status: 409 });
   }
-  if (ticket.warrantyStatus !== 'Out-of-Warranty') return res.status(409).json({ message: 'A paid-service quotation is only available for out-of-warranty tickets.' });
-  if (!ticket.serviceProduct || !Number(ticket.serviceChargeBase)) return res.status(409).json({ message: 'Assign this ticket with a valid customer location and active service rate before preparing a quotation.' });
+  const productId = ticket.serviceProduct || machine.product;
+  if (!productId) throw Object.assign(new Error('Link this machine to a Product Master item before preparing a quotation.'), { status: 409 });
+  const product = await Product.findById(productId).select('name make model specifications hsn itemCode unit');
+  if (!product) throw Object.assign(new Error('The machine product is no longer available.'), { status: 409 });
+  const slab = serviceSlabs.includes(ticket.distanceSlab) ? ticket.distanceSlab : null;
+  const now = new Date();
+  const [serviceRate, calibrationRate, candidateAmcPlans, childParts] = await Promise.all([
+    slab ? ServiceChargeRate.findOne({ product: product._id, chargeType: 'Service', distanceSlab: slab, status: 'Active', effectiveFrom: { $lte: now } }).sort({ effectiveFrom: -1, createdAt: -1 }).lean() : null,
+    slab ? ServiceChargeRate.findOne({ product: product._id, chargeType: 'Calibration', distanceSlab: slab, status: 'Active', effectiveFrom: { $lte: now } }).sort({ effectiveFrom: -1, createdAt: -1 }).lean() : null,
+    slab ? AmcChargePlan.find({ product: product._id, distanceSlab: slab, status: 'Active', effectiveFrom: { $lte: now } }).sort({ plan: 1, effectiveFrom: -1 }).lean() : [],
+    ChildPart.find({ products: product._id }).select('partNumber shortDescription longDescription hsnCode salesPrice taxRate updatedAt').sort({ partNumber: 1 }).lean()
+  ]);
+  const amcKeys = new Set();
+  const amcPlans = candidateAmcPlans.filter(plan => {
+    const key = `${plan.plan}\u0000${plan.durationMonths}\u0000${plan.visits}`;
+    if (amcKeys.has(key)) return false;
+    amcKeys.add(key);
+    return true;
+  });
+  return { machine, product, slab, serviceRate, calibrationRate, amcPlans, childParts };
+}
+async function assertTicketQuotationAccess(req, ticket) {
+  if (req.user.role !== 'engineer') return;
+  const activeEngineer = await Engineer.exists({ _id: req.user.id, active: true });
+  if (!activeEngineer || String(ticket.assignedEngineer) !== String(req.user.id)) {
+    throw Object.assign(new Error('You can create quotations only for tickets assigned to your engineer account.'), { status: 403 });
+  }
+}
+router.get('/tickets/:id/quotation-options', authenticate, allowRoles('admin', 'service', 'engineer'), [
+  param('id').isMongoId(), validate
+], asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id);
+  if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
+  await assertTicketQuotationAccess(req, ticket);
+  const options = await ticketQuotationContext(ticket);
+  res.json({
+    ticket: { _id: ticket.id, ticketNumber: ticket.ticketNumber, distanceKm: ticket.distanceKm, distanceSlab: options.slab },
+    product: { _id: options.product.id, name: options.product.name, make: options.product.make, model: options.product.model },
+    service: options.serviceRate ? { rateId: options.serviceRate._id, updatedAt: options.serviceRate.updatedAt, unitPrice: options.serviceRate.amount, taxRate: 18 } : null,
+    calibration: options.calibrationRate ? { rateId: options.calibrationRate._id, updatedAt: options.calibrationRate.updatedAt, unitPrice: options.calibrationRate.amount, taxRate: 18 } : null,
+    amcPlans: options.amcPlans.map(plan => ({
+      _id: plan._id, plan: plan.plan, durationMonths: plan.durationMonths, visits: plan.visits,
+      updatedAt: plan.updatedAt, unitPrice: plan.amount, taxRate: 18
+    })),
+    childParts: options.childParts.map(part => ({
+      _id: part._id, partNumber: part.partNumber, shortDescription: part.shortDescription,
+      longDescription: part.longDescription, hsnCode: part.hsnCode,
+      updatedAt: part.updatedAt, unitPrice: part.salesPrice, taxRate: part.taxRate
+    }))
+  });
+}));
+router.post('/tickets/:id/quotation', authenticate, allowRoles('admin', 'service', 'engineer'), [
+  param('id').isMongoId(), validate
+], asyncHandler(async (req, res) => {
+  const ticket = await Ticket.findById(req.params.id);
+  if (!ticket) return res.status(404).json({ message: 'Ticket not found.' });
+  await assertTicketQuotationAccess(req, ticket);
   if (ticket.quotation) {
     const saved = await Quotation.findOne({ _id: ticket.quotation, deletedAt: null });
     if (saved) return res.json(saved);
   }
+  const selected = req.body?.items;
+  if (!Array.isArray(selected) || selected.length < 1 || selected.length > 100) {
+    throw Object.assign(new Error('Select at least one quotation item.'), { status: 422 });
+  }
+  if (selected.some(item => !item || !['service', 'calibration', 'amc', 'part'].includes(item.type))) {
+    throw Object.assign(new Error('Choose valid quotation items.'), { status: 422 });
+  }
+  const selectionKeys = selected.map(item => item.type === 'part' ? `part:${item.partId}` : item.type === 'amc' ? 'amc' : item.type);
+  if (new Set(selectionKeys).size !== selectionKeys.length) {
+    throw Object.assign(new Error('An item can only be selected once.'), { status: 422 });
+  }
+  if (selected.filter(item => item.type === 'amc').length > 1) {
+    throw Object.assign(new Error('Select one AMC plan per quotation.'), { status: 422 });
+  }
+  const context = await ticketQuotationContext(ticket);
+  const { product, slab } = context;
+  const requestedPartIds = selected.filter(item => item.type === 'part').map(item => item.partId);
+  if (requestedPartIds.some(id => !mongoose.isValidObjectId(id))) {
+    throw Object.assign(new Error('Choose valid child parts.'), { status: 422 });
+  }
+  const requestedAmcId = selected.find(item => item.type === 'amc')?.planId;
+  if (requestedAmcId && !mongoose.isValidObjectId(requestedAmcId)) {
+    throw Object.assign(new Error('Choose a valid AMC plan.'), { status: 422 });
+  }
+  const parts = requestedPartIds.length
+    ? await ChildPart.find({ _id: { $in: requestedPartIds }, products: product._id }).select('partNumber shortDescription hsnCode salesPrice taxRate updatedAt')
+    : [];
+  if (parts.length !== requestedPartIds.length) {
+    throw Object.assign(new Error('One or more selected parts are no longer linked to this ticket product.'), { status: 409 });
+  }
+  let plan = requestedAmcId ? await AmcChargePlan.findOne({
+    _id: requestedAmcId, product: product._id, distanceSlab: slab, status: 'Active', effectiveFrom: { $lte: new Date() }
+  }) : null;
+  if (requestedAmcId && !plan) throw Object.assign(new Error('The selected AMC plan is no longer active for this product and distance slab.'), { status: 409 });
+  if (plan) {
+    const latest = await AmcChargePlan.findOne({
+      product: product._id, plan: plan.plan, durationMonths: plan.durationMonths, visits: plan.visits,
+      distanceSlab: slab, status: 'Active', effectiveFrom: { $lte: new Date() }
+    }).sort({ effectiveFrom: -1, createdAt: -1 });
+    if (!latest || String(latest._id) !== String(plan._id)) {
+      throw Object.assign(new Error('The selected AMC plan was superseded. Refresh the quotation options.'), { status: 409 });
+    }
+  }
+  const sameMasterVersion = (expected, actual) => expected && Number.isFinite(new Date(expected).getTime()) &&
+    new Date(expected).getTime() === new Date(actual).getTime();
+  const hasExpectedNumber = value => value !== undefined && value !== null &&
+    !(typeof value === 'string' && value.trim() === '') && Number.isFinite(Number(value));
+  const assertMasterVersion = (selectedItem, actual, masterPrice, masterTax, label) => {
+    if (!actual || String(selectedItem.rateId || selectedItem.planId || selectedItem.partId || '') !== String(actual._id) ||
+        !sameMasterVersion(selectedItem.updatedAt, actual.updatedAt) ||
+        !hasExpectedNumber(selectedItem.expectedUnitPrice) || Number(selectedItem.expectedUnitPrice) !== Number(masterPrice) ||
+        !hasExpectedNumber(selectedItem.expectedTaxRate) || Number(selectedItem.expectedTaxRate) !== Number(masterTax)) {
+      throw Object.assign(new Error(`${label} changed since preview. Refresh the quotation options before generating.`), { status: 409 });
+    }
+  };
+  for (const type of ['service', 'calibration']) {
+    const selectedRate = selected.find(item => item.type === type);
+    if (selectedRate) {
+      const rate = context[type === 'service' ? 'serviceRate' : 'calibrationRate'];
+      assertMasterVersion(selectedRate, rate, rate?.amount, 18, `${type === 'service' ? 'Service' : 'Calibration'} rate`);
+    }
+  }
+  if (plan) {
+    const selectedPlan = selected.find(item => item.type === 'amc');
+    assertMasterVersion(selectedPlan, plan, plan.amount, 18, 'AMC plan');
+  }
+  for (const item of selected.filter(entry => entry.type === 'part')) {
+    const part = parts.find(candidate => String(candidate._id) === String(item.partId));
+    assertMasterVersion(item, part, part?.salesPrice, part?.taxRate, 'Child part');
+  }
+
+  const lines = [];
+  const addCharge = (type, rate, lineType, name, extra = {}) => {
+    if (!rate) throw Object.assign(new Error(`No active ${lineType} master rate is available for this ticket’s distance slab.`), { status: 409 });
+    lines.push({
+      product: String(product._id), itemType: 'service', lineType,
+      name, make: product.make, model: product.model, specifications: product.specifications,
+      hsn: product.hsn, itemCode: product.itemCode, unit: type === 'amc' ? 'PLAN' : 'CALL',
+      quantity: 1, unitPrice: Number(rate.amount), tax: 18, discount: 0, standardDiscount: 0,
+      masterRateId: String(rate._id), ...extra
+    });
+  };
+  for (const item of selected) {
+    if (item.type === 'service') addCharge('service', context.serviceRate, 'Service', `Service call - ${ticket.ticketNumber}`);
+    else if (item.type === 'calibration') addCharge('calibration', context.calibrationRate, 'Calibration', `Calibration charge - ${ticket.ticketNumber}`);
+    else if (item.type === 'amc') addCharge('amc', plan, 'AMC', `${plan.plan} AMC (${plan.durationMonths} months, ${plan.visits} visits)`, {
+      amcPlanId: String(plan._id), durationMonths: plan.durationMonths, visits: plan.visits
+    });
+    else {
+      const part = parts.find(candidate => String(candidate._id) === String(item.partId));
+      const quantity = Number(item.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+        throw Object.assign(new Error('Child-part quantity must be a whole number from 1 to 100.'), { status: 422 });
+      }
+      lines.push({
+        product: String(product._id), itemType: 'product', lineType: 'Child Part',
+        name: `${part.partNumber} - ${part.shortDescription}`, make: product.make, model: product.model,
+        hsn: part.hsnCode, unit: 'NOS', quantity, unitPrice: Number(part.salesPrice), tax: Number(part.taxRate),
+        discount: 0, standardDiscount: 0, childPartId: String(part._id), partNumber: part.partNumber,
+        shortDescription: part.shortDescription
+      });
+    }
+  }
+  let totals;
+  try { totals = calculateQuotation(lines); }
+  catch (error) { throw Object.assign(new Error(error.message), { status: 422 }); }
   const CustomerModel = ticket.salesCustomer ? SalesCustomer : Customer;
   const customerId = ticket.salesCustomer || ticket.customer;
   const customer = await CustomerModel.findOne({ _id: customerId, deletedAt: null });
@@ -1001,16 +1172,8 @@ router.post('/tickets/:id/quotation', authenticate, allowRoles('admin', 'service
     await ticket.save();
     return res.json(existing);
   }
-  const product = ticket.serviceProduct;
-  const taxRate = 18;
-  const lines = calculateQuotation([{
-    product: String(product._id), itemType: 'service', lineType: ticket.serviceChargeType || 'Service',
-    name: `Service call - ${ticket.ticketNumber}`, make: product.make, model: product.model,
-    specifications: product.specifications, hsn: product.hsn, itemCode: product.itemCode,
-    unit: product.unit || 'CALL', quantity: 1, unitPrice: Number(ticket.serviceChargeBase),
-    tax: taxRate, discount: 0, standardDiscount: 0
-  }]);
   const validUntil = new Date(Date.now() + 30 * 86400000);
+  const { items: _items, ...savedTotals } = totals;
   const record = await Quotation.create({
     number: `VR1-${randomUUID().slice(0, 8).toUpperCase()}`,
     clientId, salesperson: req.user.id, serviceTicket: ticket._id,
@@ -1018,8 +1181,9 @@ router.post('/tickets/:id/quotation', authenticate, allowRoles('admin', 'service
     createdByRole: req.user.role, customer: customer._id,
     customerType: ticket.salesCustomer ? 'crm' : 'registered',
     customerModel: CustomerModel.modelName, customerSnapshot: customer.toObject(),
-    items: lines.items, totals: { ...lines, items: undefined },
-    validUntil, terms: `${ticket.serviceChargeType || 'Service'} call quotation for ${ticket.ticketNumber}${ticket.distanceKm != null ? ` for round-trip ${ticket.distanceKm} km (${ticket.distanceSlab || ''} slab)` : ''}. GST at ${taxRate}% applies as shown.`,
+    items: totals.items, totals: savedTotals,
+    validUntil,
+    terms: `Quotation for out-of-warranty service ticket ${ticket.ticketNumber}${ticket.distanceKm != null ? `; round-trip distance ${ticket.distanceKm} km (${ticket.distanceSlab || ''} slab)` : ''}. GST is calculated per item as shown.`,
     placeOfSupply: customer.state || '', standardDiscount: 0, discountPolicyVersion: 0,
     approvalRequired: false
   });
